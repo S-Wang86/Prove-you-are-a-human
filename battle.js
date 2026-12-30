@@ -1,5 +1,4 @@
-import { maxLives, shuffle } from './rules.js'
-const keys = 'QWEASDZXC'
+import { maxLives, shuffle, arenaKeys as keys } from './rules.js'
 const thresholds = [5, 12, 20]
 const cores = ['arc', 'ice', 'blood']
 const catalysts = { arc: ['charge', 'chain'], ice: ['clock', 'focus'], blood: ['power', 'pierce'] }
@@ -312,12 +311,61 @@ export class Battle {
     return chain ? 'chain' : 'clear'
   }
 }
+// A failed check has already cost one life. A duel puts time, not another life, at stake.
+export class Duel extends Battle {
+  time = 15000
+  hits = ''
+  constructor(pattern, lives) {
+    super(false, lives)
+    this.pattern = pattern
+    this.wave = 3
+    this.wait = 950
+    this.core = 'arc'
+  }
+  tick(ms) {
+    if (this.stopped) return
+    if (this.wait > 0) {
+      this.wait = Math.max(0, this.wait - ms)
+      if (this.wait > 0) return
+    }
+    if (!this.targets.size) this.spawn(this.pattern[this.hits.length], 'weak', this.time)
+    const active = this.targets.values().next().value
+    if (this.freeze > 0) {
+      this.freeze = Math.max(0, this.freeze - ms)
+      return
+    }
+    this.time = Math.max(0, this.time - ms)
+    active.left = this.time
+    if (!this.time) this.result = 'denied'
+  }
+  hit(key) {
+    if (this.stopped || !this.targets.has(key)) return
+    this.targets.clear()
+    this.hits += key
+    this.combo++
+    this.best = this.combo
+    this.energy = Math.min(100, this.energy + 25)
+    this.health = Math.ceil(100 * (1 - this.hits.length / this.pattern.length))
+    this.effect = this.combo % 3 === 0 ? 'arc' : ''
+    this.linkedKey = this.pattern[this.hits.length]
+    if (!this.health) this.result = 'beyond'
+    else this.tick(0)
+    return 'clear'
+  }
+  pulse() {
+    if (this.stopped || this.energy < 100 || this.freeze) return false
+    this.energy = 0
+    this.freeze = 2500
+    return true
+  }
+}
 export function play(
   panel,
   tr,
   finish,
   tone,
   {
+    pattern,
     training = false,
     practice = false,
     lives = maxLives,
@@ -325,8 +373,8 @@ export function play(
     trained = () => {},
   } = {},
 ) {
-  const game = new Battle(training, lives)
-  if (!training) game.startDraft()
+  const game = pattern ? new Duel(pattern, lives) : new Battle(training, lives)
+  if (!training && !pattern) game.startDraft()
   let paused = false,
     last = performance.now(),
     frame,
@@ -388,6 +436,21 @@ export function play(
         150,
       )
   }
+  function impact(key) {
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
+    const i = keys.indexOf(key)
+    const ring = document.createElement('i')
+    ring.className = 'shockwave'
+    ring.style.left = (((i % 3) + 0.5) * 100) / 3 + '%'
+    ring.style.top = ((Math.floor(i / 3) + 0.5) * 100) / 3 + '%'
+    arena.append(ring)
+    ring.onanimationend = () => ring.remove()
+    if (arena.querySelectorAll('.shockwave').length > 6) arena.querySelector('.shockwave').remove()
+    find('.backdrop').animate?.(
+      [{ transform: 'scale(1.07)', filter: 'brightness(1.65)' }, { transform: 'scale(1)' }],
+      170,
+    )
+  }
   function hit(key, kbd) {
     if (disposed || paused) return
     const hp = game.health,
@@ -407,6 +470,7 @@ export function play(
                 ? '−' + (hp - game.health)
                 : '+' + (game.points - score)
     burst(key, feedback)
+    if (game.boss) impact(key)
     if (game.effect) {
       const label = {
         arc: tr('ARC', '连锁闪电'),
@@ -452,7 +516,7 @@ export function play(
           ],
           380,
         )
-      announce(tr('PULSE', '脉冲爆发'))
+      announce(pattern ? tr('TIME LOCK', '時間凍結') : tr('PULSE', '脉冲爆发'))
       tone(85)
       draw()
     }
@@ -549,7 +613,7 @@ export function play(
     if (disposed) return
     if (game.result) {
       dispose()
-      finish(game.result, game.best, game.lives)
+      finish(game.result, game.best, game.lives, game.hits)
       return
     }
     const { lesson, boss, wave, combo, health, points, misses, max, energy } = game
@@ -568,6 +632,12 @@ export function play(
       game.freeze > 0,
       game.targets.size,
     ].join('/')
+    if (pattern) {
+      const clock = find('#lives'),
+        remaining = (game.time / 1000).toFixed(1) + 's'
+      if (clock.textContent !== remaining) clock.textContent = remaining
+      clock.classList.toggle('urgent', game.time < 4000)
+    }
     if (summary !== previous) {
       previous = summary
       pace(paused, boss)
@@ -588,8 +658,10 @@ export function play(
           : boss
             ? health
             : ((points - before) * 100) / (thresholds[wave] - before)) + '%'
-      find('#lives').innerHTML = '♥'.repeat(game.lives) + '<span>' + '♡'.repeat(misses) + '</span>'
-      find('#lives').ariaLabel = tr('Lives ', '生命 ') + game.lives
+      if (!pattern)
+        find('#lives').innerHTML =
+          '♥'.repeat(game.lives) + '<span>' + '♡'.repeat(misses) + '</span>'
+      if (!pattern) find('#lives').ariaLabel = tr('Lives ', '生命 ') + game.lives
       find('#combo').textContent = combo + '×'
       find('#guide').textContent = lesson
         ? [
@@ -659,6 +731,24 @@ export function play(
             return `<span>${m} ${tr(a, b)}${id === 'second' && game.saved ? ' ×' : ''}</span>`
           })
           .join('')
+      if (pattern) {
+        find('#phase').textContent = tr('DUEL', '異議戰')
+        find('#points').textContent = game.hits.length + '/' + pattern.length
+        find('#guide').textContent = game.freeze
+          ? tr('Time locked. Keep firing!', '時間凍結，繼續攻擊！')
+          : tr('Tap the red core or press its key.', '點擊紅色核心，或按對應字母。')
+        pulse.textContent =
+          tr('Freeze', '時停') +
+          ' ' +
+          energy +
+          '%' +
+          (energy === 100 ? tr(' [Space]', ' [空格]') : '')
+        pulse.disabled = paused || energy < 100 || game.freeze > 0
+        find('#build').textContent = tr(
+          '4 hits charge a 2.5 s freeze. Win to restore 1 life and pass this check.',
+          '每 4 擊可時停 2.5 秒。勝利恢復 1 條命並通過本關。',
+        )
+      }
       arena.classList.toggle('fury', boss && health <= 50)
       arena.classList.toggle('final', boss)
       renderLayer()

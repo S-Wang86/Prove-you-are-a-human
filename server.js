@@ -87,7 +87,7 @@ export function app(config, { now = Date.now, generate = puzzle, check = verify 
     }
     const s = sessions.get(body.id)
     if (!s) return json({ error: 'expired' }, 410)
-    const result = advance(s, path, body, t, generate)
+    const result = await advance(s, path, body, t, generate, config, check)
     return json(result.data, result.status)
   }
   return createServer((req, res) =>

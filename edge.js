@@ -34,7 +34,14 @@ export class Exam extends DurableObject {
       const s = await this.ctx.storage.get('exam')
       const now = Date.now()
       if (!s || s.until <= now) return { data: { error: 'expired' }, status: 410 }
-      const result = advance(s, path, body, now, (step) => makePuzzle(step, captcha))
+      const result = await advance(
+        s,
+        path,
+        body,
+        now,
+        (step) => makePuzzle(step, captcha),
+        settings(this.env),
+      )
       if (result.status === 200) await this.ctx.storage.put('exam', s)
       return result
     })

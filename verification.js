@@ -1,5 +1,5 @@
 import { randomBytes, randomInt } from 'node:crypto'
-import { maxLives, serverChecks } from './rules.js'
+import { maxLives, serverChecks, duelPattern } from './rules.js'
 import { Buffer } from 'node:buffer'
 export const alphabet = 'ACDEFGHJKMNPRTUVWXY234679'
 const ttl = 180_000
@@ -31,7 +31,7 @@ export function settings(env, local = false) {
   return { mode: 'live', sitekey, secret, origin, hostname: url.hostname }
 }
 
-export async function verify(config, token, request = fetch) {
+export async function verify(config, token, request = fetch, checkpoint) {
   if (typeof token !== 'string' || !token.trim() || token.length > 2048) return false
   const res = await request('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
     method: 'POST',
@@ -45,7 +45,8 @@ export async function verify(config, token, request = fetch) {
   return (
     data.success === true &&
     !data.metadata?.result_with_testing_key &&
-    data.action === action &&
+    data.action === (checkpoint ? 'human_recheck' : action) &&
+    (!checkpoint || data.cdata === checkpoint) &&
     data.hostname === config.hostname
   )
 }
@@ -81,7 +82,7 @@ function plate(art, angle) {
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-50 -50 100 100"><rect x="-50" y="-50" width="100" height="100" fill="hsl(${randomInt(170, 221)},25%,85%)"/><path d="M-50 ${randomInt(-35, 36)}Q0 12 50 -24M-38 -50L10 50" stroke="#668" opacity=".32" fill="none"/><g transform="rotate(${angle})" fill="none" stroke="#192239" stroke-linejoin="round" stroke-linecap="round" stroke-width="6">${art}</g></svg>`,
   )
 }
-function sequence() {
+function sequence(pair = false) {
   const paths = [
     'M-24 -24H24V24H-24Z',
     'M0 -29L29 22H-29Z',
@@ -100,6 +101,11 @@ function sequence() {
   const layout = draw(9),
     pick = draw(3)
   const render = (i) => plate(`<path d="${paths[layout[i]]}"/>`, randomInt(-11, 12))
+  if (pair) {
+    // Duplicate exactly one symbol, with an independent tilt on each tile.
+    layout[pick[1]] = layout[pick[0]]
+    return { answer: pick.slice(0, 2).sort().join(','), images: layout.map((_, i) => render(i)) }
+  }
   return { answer: pick.join(','), images: [...pick.map(render), ...layout.map(render)] }
 }
 export function makePuzzle(step, captcha) {
@@ -124,6 +130,52 @@ export function makePuzzle(step, captcha) {
     }
   }
   if (step === 3) return sequence()
+  if (step === 4) {
+    const x = randomInt(38, 94)
+    const city = Array.from({ length: 26 }, (_, i) => {
+      const h = randomInt(9, 55)
+      return `<rect x="${i * 16}" y="${140 - h}" width="15" height="${h}" fill="#263d60"/><path d="M${i * 16 + 3} ${144 - h}h8" stroke="#96c3e3" stroke-dasharray="2 2"/>`
+    }).join('')
+    const stars = Array.from(
+      { length: 43 },
+      () => `<circle cx="${randomInt(400)}" cy="${randomInt(100)}" r="1" fill="#91b7e2"/>`,
+    ).join('')
+    return {
+      answer: String(x),
+      images: [
+        image(
+          `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 140"><defs><linearGradient id="sky" x2="0" y2="1"><stop stop-color="#10132e"/><stop offset="1" stop-color="#8a487a"/></linearGradient></defs><rect width="400" height="140" fill="url(#sky)"/>${stars}${city}<g transform="translate(${20 + 3.6 * x} 70)" fill="#12101e" stroke="#f6efef" stroke-width="2" stroke-dasharray="5 3"><path d="M0 -22L22 0 0 22 -22 0Z"/></g></svg>`,
+        ),
+      ],
+    }
+  }
+  if (step === 5) return sequence(true)
+  if (step === 6) {
+    const a = randomInt(8, 20),
+      b = randomInt(2, 8),
+      add = randomInt(2)
+    return {
+      answer: String(add ? a + b : a - b),
+      images: [
+        image(
+          `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 270 85"><rect width="270" height="85" fill="#e5e8d6"/><g fill="#172230" font-family="monospace" font-size="46" font-weight="bold">${[a, add ? '+' : '−', b, '=', '?'].map((v, i) => `<text x="${[16, 87, 133, 177, 221][i]}" y="${randomInt(53, 65)}" transform="rotate(${randomInt(-5, 6)} 135 42)">${v}</text>`).join('')}</g><path d="M4 58Q90 0 266 57M12 30Q135 95 260 24" stroke="#775988" opacity=".5" stroke-width="2" fill="none"/></svg>`,
+        ),
+      ],
+    }
+  }
+  if (step === 7) {
+    const ink = randomInt(4),
+      word = (ink + randomInt(1, 4)) % 4
+    const colors = ['#ff756d', '#77b9ff', '#beed57', '#ffcd5c']
+    return {
+      answer: String(ink),
+      images: ['RED BLUE GREEN YELLOW'.split(' '), '红色 蓝色 绿色 黄色'.split(' ')].map((words) =>
+        image(
+          `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 270 85"><text x="135" y="60" text-anchor="middle" font-family="sans-serif" font-weight="900" font-size="50" fill="${colors[ink]}">${words[word]}</text></svg>`,
+        ),
+      ),
+    }
+  }
   const selected = new Set(),
     n = randomInt(2, 5)
   while (selected.size < n) selected.add(randomInt(9))
@@ -133,48 +185,56 @@ export function makePuzzle(step, captcha) {
   }
 }
 
-export function advance(s, path, body, t, generate) {
+export async function advance(s, path, body, t, generate, config, check = verify) {
   const json = (data, status = 200) => ({ data, status })
   s.mistakes ??= 0
   s.appeals ??= 0
   s.lives ??= Math.max(0, maxLives - s.mistakes)
   const state = () => ({ step: s.step, mistakes: s.mistakes, lives: s.lives, appeals: s.appeals })
-  const issueAppeal = () => {
-    const { images, answer } = generate(0)
-    s.evidence = { images, answer, nonce: uid(), until: t + ttl }
+  const expired = () => json({ error: 'refresh' }, 409)
+  if (s.step === serverChecks) return json({ ...state(), cleared: true })
+  if (s.step === 4 && !s.rechecked && config.mode !== 'local') {
+    if (path !== '/api/puzzle') return expired()
+    s.checkpoint ??= uid()
+    if (!body.token) return json({ ...state(), checkpoint: s.checkpoint })
+    const expected = s.checkpoint
+    if (!(await check(config, body.token, fetch, expected))) return json({ error: 'retry' }, 403)
+    if (s.checkpoint !== expected) return expired()
+    delete s.checkpoint
+    s.rechecked = true
   }
-  const pending = () => {
-    if (s.evidence.until <= t) issueAppeal()
-    const { images, nonce } = s.evidence
-    return json({ ...state(), passed: false, evidence: { images, nonce } })
-  }
-  if (s.receipt) return json({ ...state(), receipt: s.receipt })
   if (path === '/api/puzzle') {
-    // A lost response must not erase the player's last chance to object.
-    if (s.evidence && (body.recover || !s.lives)) return pending()
+    if (s.duel && (body.recover || !s.lives))
+      return json({ ...state(), passed: false, duel: s.duel })
     if (!s.lives) return json({ ...state(), denied: true })
-    delete s.evidence
+    delete s.duel
     const { images, answer } = generate(s.step)
     s.task = { nonce: uid(), answer, until: t + ttl }
     return json({ ...state(), nonce: s.task.nonce, images })
   }
   if (path !== '/api/answer') return json({}, 404)
-  const isAppeal = body.appeal === true
-  const key = isAppeal ? 'evidence' : 'task'
-  const task = s[key]
-  if (!task || task.until <= t || task.nonce !== body.nonce) return json({ error: 'refresh' }, 409)
-  delete s[key]
-  if (typeof body.answer !== 'string' || body.answer.trim().toUpperCase() !== task.answer) {
-    if (isAppeal) return json({ ...state(), rejected: true, denied: !s.lives })
-    s.mistakes++
-    s.lives--
-    issueAppeal()
-    return pending()
-  }
-  if (isAppeal) {
+  if (body.appeal === true) {
+    if (!s.duel || s.duel.nonce !== body.nonce) return expired()
+    const won = body.answer === s.duel.pattern
+    delete s.duel
+    if (!won) return json({ ...state(), rejected: true, denied: !s.lives })
     s.lives = Math.min(maxLives, s.lives + 1)
     s.appeals++
+  } else {
+    if (!s.task || s.task.until <= t || s.task.nonce !== body.nonce) return expired()
+    const value = typeof body.answer === 'string' ? body.answer.trim().toUpperCase() : ''
+    const correct =
+      s.step === 4
+        ? /^[0-9]{1,3}$/.test(value) && Math.abs(Number(value) - Number(s.task.answer)) <= 2
+        : value === s.task.answer
+    delete s.task
+    if (!correct) {
+      s.mistakes++
+      s.lives--
+      s.duel = { nonce: uid(), pattern: duelPattern(s.step + 1, randomInt) }
+      return json({ ...state(), passed: false, duel: s.duel })
+    }
   }
-  if (++s.step === serverChecks) s.receipt = randomBytes(3).toString('hex').toUpperCase()
-  return json({ ...state(), passed: true, receipt: s.receipt })
+  s.step++
+  return json({ ...state(), passed: true, cleared: s.step === serverChecks })
 }
