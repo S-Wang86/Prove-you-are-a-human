@@ -62,7 +62,7 @@ async function fixture(t, config = conf) {
   const server = app(config, {
     check: async (_, token) => token === 'test',
     now: () => time,
-    generate: (i) => ({ images: [], answer: i ? '0,2' : 'ABCDE' }),
+    generate: (i) => ({ images: [], answer: i === 4 ? '65' : i ? '0,2' : 'ABCDE' }),
   })
   await new Promise((r) => server.listen(0, '127.0.0.1', r))
   t.after(() => server.close())
@@ -102,8 +102,17 @@ test('origin, private paths, session gate and one-use questions', async (t) => {
   assert.equal((await check(grid, '0,2')).step, 2)
   assert.equal((await check(await post('puzzle', { id }), '0,2')).step, 3)
   const result = await check(await post('puzzle', { id }), '0,2')
-  assert.match(result.receipt, /^[A-F0-9]{6}$/)
-  assert.equal((await post('puzzle', { id })).receipt, result.receipt)
+  assert.equal(result.step, 4)
+  const gate = await post('puzzle', { id })
+  assert.ok(gate.checkpoint)
+  assert.equal(gate.images, undefined)
+  await post('puzzle', { id, token: 'bad' }, 403)
+  await post('answer', { id, answer: '65' }, 409)
+  const slide = await post('puzzle', { id, token: 'test' })
+  assert.equal((await check(slide, '63')).step, 5)
+  for (let i = 5; i < 8; i++)
+    assert.equal((await check(await post('puzzle', { id }), '0,2')).step, i + 1)
+  assert.equal((await post('puzzle', { id })).cleared, true)
   advance(1800000)
   await post('puzzle', { id }, 410)
 })
@@ -123,7 +132,7 @@ test('Cloudflare sandbox is loopback only and testing responses cannot start liv
   assert.equal(await verify(conf, 'dummy', mock), false)
 })
 
-test('last life still offers an objection, rejected proof cannot be reused', async (t) => {
+test('last life still offers an objection, failed duel cannot be reused', async (t) => {
   const { post } = await fixture(t)
   const { id } = await post('start', { token: 'test' })
   let failed
@@ -132,12 +141,12 @@ test('last life still offers an objection, rejected proof cannot be reused', asy
     assert.equal(task.lives, 3 - i)
     failed = await post('answer', { id, nonce: task.nonce, answer: 'wrong' })
     assert.equal(failed.lives, 2 - i)
-    assert.ok(failed.evidence.nonce)
-    assert.equal(failed.evidence.answer, undefined)
+    assert.ok(failed.duel.nonce)
+    assert.equal(failed.duel.answer, undefined)
     assert.deepEqual(await post('puzzle', { id, recover: true }), failed)
   }
   assert.deepEqual(await post('puzzle', { id }), failed)
-  const input = { id, nonce: failed.evidence.nonce, answer: 'wrong', appeal: true }
+  const input = { id, nonce: failed.duel.nonce, answer: 'wrong', appeal: true }
   const rejected = await post('answer', input)
   assert.equal(rejected.denied, true)
   assert.equal(rejected.mistakes, 3)
@@ -145,7 +154,7 @@ test('last life still offers an objection, rejected proof cannot be reused', asy
   assert.equal((await post('puzzle', { id })).denied, true)
 })
 test('successive appeals restore just one life and advance exactly one check', async (t) => {
-  const { post, advance } = await fixture(t)
+  const { post } = await fixture(t)
   const { id } = await post('start', { token: 'test' })
   for (let i = 0; i < 2; i++) {
     const { nonce } = await post('puzzle', { id })
@@ -155,25 +164,23 @@ test('successive appeals restore just one life and advance exactly one check', a
     const { nonce } = await post('puzzle', { id })
     const failed = await post('answer', { id, nonce, answer: 'bad' })
     assert.equal(failed.lives, 0)
-    advance(180000)
-    const evidence = (await post('puzzle', { id, recover: true })).evidence
-    assert.notEqual(evidence.nonce, failed.evidence.nonce)
-    const proof = { id, nonce: evidence.nonce, answer: 'ABCDE' }
+    const duel = (await post('puzzle', { id, recover: true })).duel
+    assert.equal(duel.nonce, failed.duel.nonce)
+    const proof = { id, nonce: duel.nonce, answer: duel.pattern }
     await post('answer', proof, 409)
     const result = await post('answer', { ...proof, appeal: true })
     assert.equal(result.step, step + 1)
     assert.equal(result.appeals, step + 1)
     assert.equal(result.lives, 1)
-    if (step === 3) assert.match(result.receipt, /^[0-9A-F]{6}$/)
-    else await post('answer', { ...proof, appeal: true }, 409)
+    await post('answer', { ...proof, appeal: true }, 409)
   }
 })
-test('retry forfeits a pending objection and wrong proof does not cost another life', async (t) => {
+test('retry forfeits a pending objection and lost duel does not cost another life', async (t) => {
   const { post } = await fixture(t)
   const { id } = await post('start', { token: 'test' })
   async function fail() {
     const { nonce } = await post('puzzle', { id })
-    return (await post('answer', { id, nonce, answer: 'wrong' })).evidence.nonce
+    return (await post('answer', { id, nonce, answer: 'wrong' })).duel.nonce
   }
   const first = await fail(),
     second = await fail()
@@ -182,4 +189,42 @@ test('retry forfeits a pending objection and wrong proof does not cost another l
   assert.equal(rejected.rejected, true)
   assert.equal(rejected.lives, 1)
   assert.equal((await post('puzzle', { id })).lives, 1)
+})
+
+test('midpoint verification checks hostname, dedicated action and session challenge', async () => {
+  const check = (details) =>
+    verify(
+      conf,
+      'token',
+      async () =>
+        Response.json({
+          success: true,
+          hostname: conf.hostname,
+          action: 'human_recheck',
+          cdata: 'this-session',
+          ...details,
+        }),
+      'this-session',
+    )
+  assert.ok(await check({}))
+  for (const bad of [
+    { hostname: 'other.example' },
+    { action: 'human_transfer' },
+    { cdata: 'another-session' },
+  ])
+    assert.equal(await check(bad), false)
+})
+test('new server visual challenges have legal answers and image counts', () => {
+  for (let i = 0; i < 25; i++) {
+    const slide = puzzle(4),
+      pair = puzzle(5),
+      sum = puzzle(6),
+      ink = puzzle(7)
+    assert.ok(+slide.answer >= 38 && +slide.answer < 94)
+    assert.equal(pair.images.length, 9)
+    assert.equal(new Set(pair.answer.split(',')).size, 2)
+    assert.ok(+sum.answer >= 1 && +sum.answer <= 26)
+    assert.match(ink.answer, /^[0-3]$/)
+    assert.equal(ink.images.length, 2)
+  }
 })

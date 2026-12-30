@@ -2,16 +2,16 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { JSDOM } from 'jsdom'
-import { Battle } from '../battle.js'
+import { Battle, Duel } from '../battle.js'
 import { challenge, newRun, downloadText } from '../rules.js'
 
 test('one appeal cannot skip the entire campaign', () => {
   const state = newRun()
   assert.equal(challenge(state), false)
-  Object.assign(state, { step: 5, failed: true, receipt: '123ABC' })
+  Object.assign(state, { step: 9, failed: true, cleared: true })
   assert.equal(challenge(state), true)
   assert.equal(challenge(state), false)
-  assert.equal(state.step, 6)
+  assert.equal(state.step, 10)
   assert.equal(state.failed, false)
 })
 test('combat resolves shields, quick finish, timeout and frozen results', () => {
@@ -55,14 +55,15 @@ test('boss requires ten separate weak points', () => {
 })
 test('download is 1024 bytes and available only for successful outcomes', () => {
   for (const key of ['human', 'admin', 'beyond'])
-    assert.equal(Buffer.byteLength(downloadText(key, '123ABC')), 1024)
-  for (const key of ['machine', 'denied']) assert.throws(() => downloadText(key, '123ABC'))
+    assert.equal(Buffer.byteLength(downloadText(key)), 1024)
+  for (const key of ['machine', 'denied']) assert.throws(() => downloadText(key))
 })
 
 // Test only the local UI with deterministic fixtures. No third-party verification is run.
 test('playable UI branches and replay, with synthetic API fixtures', async (t) => {
   const { window } = new JSDOM(await readFile(new URL('../index.html', import.meta.url), 'utf8'), {
     url: 'http://127.0.0.1:4173',
+    pretendToBeVisual: true,
   })
   Object.assign(globalThis, {
     window,
@@ -98,13 +99,14 @@ test('playable UI branches and replay, with synthetic API fixtures', async (t) =
         lives,
         mistakes,
         appeals,
-        images: Array([1, 9, 1, 12][step]).fill(''),
+        images: Array([1, 9, 1, 12, 1, 9, 1, 2][step]).fill(''),
         nonce: 'fixture',
       })
     assert.equal(url, '/api/answer')
     const { answer, appeal, nonce } = JSON.parse(opts.body)
     if (appeal) {
-      assert.equal(nonce, 'proof')
+      assert.equal(nonce, 'duel')
+      assert.equal(answer, 'QWEASDZXC')
       appeals++
       lives++
     } else if (answer === 'WRONG') {
@@ -116,7 +118,7 @@ test('playable UI branches and replay, with synthetic API fixtures', async (t) =
         lives,
         mistakes,
         appeals,
-        evidence: { nonce: 'proof', images: [''] },
+        duel: { nonce: 'duel', pattern: 'QWEASDZXC' },
       })
     }
     step++
@@ -126,7 +128,7 @@ test('playable UI branches and replay, with synthetic API fixtures', async (t) =
       lives,
       mistakes,
       appeals,
-      receipt: step === 4 ? '123ABC' : undefined,
+      cleared: step === 8,
     })
   }
   let raf,
@@ -169,18 +171,18 @@ test('playable UI branches and replay, with synthetic API fixtures', async (t) =
     for (const tile of [...document.querySelectorAll('.grid button')].slice(0, 3)) tile.click()
     click('#submit')
     await flush()
-    click('#next')
-    enter('123ABC')
-    const ink = $('.loud').style.color
-    pick(
-      {
-        'rgb(255, 117, 109)': 'RED',
-        'rgb(119, 185, 255)': 'BLUE',
-        'rgb(190, 237, 87)': 'GREEN',
-        'rgb(255, 205, 92)': 'YELLOW',
-      }[ink],
-    )
-    enter('NAMUH MA I')
+    $('#slide').value = '45'
+    $('#slide').oninput()
+    click('#submit')
+    await flush()
+    assert.equal($('#submit').disabled, true)
+    for (const b of [...document.querySelectorAll('.grid button')].slice(0, 2)) b.click()
+    click('#submit')
+    await flush()
+    enter('11')
+    await flush()
+    click('#ink2')
+    await flush()
     const order = []
     for (let i = 1; i <= 5; i++) {
       t.mock.timers.tick(400 + (i === 1 ? 0 : 320))
@@ -188,9 +190,6 @@ test('playable UI branches and replay, with synthetic API fixtures', async (t) =
     }
     t.mock.timers.tick(900)
     for (const k of order) click('#' + k)
-    $('#range').value = '887'
-    click('#more')
-    click('#submit')
     assert.ok($('#robot'))
   }
   function complete() {
@@ -214,6 +213,16 @@ test('playable UI branches and replay, with synthetic API fixtures', async (t) =
     click('#restart')
   }
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] })
+  click('#quickFight')
+  assert.equal(document.querySelectorAll('[data-card]').length, 3)
+  click('#pause')
+  click('.leave')
+  click('#learn')
+  click('#drill')
+  assert.equal($('#phase').textContent, 'DUEL')
+  for (let i = 0; i < 175 && raf; i++) raf((clock += 100))
+  assert.ok($('#again'))
+  click('#back')
   offline = true
   click('#download')
   await flush()
@@ -224,20 +233,37 @@ test('playable UI branches and replay, with synthetic API fixtures', async (t) =
   enter('WRONG')
   await flush()
   assert.match($('#status').textContent, /2\/3/)
-  click('#object')
-  click('#back')
+  function winDuel() {
+    click('#object')
+    assert.equal($('#phase').textContent, 'DUEL')
+    assert.equal($('#entry'), null)
+    for (let i = 0; i < 11; i++) raf((clock += 100))
+    let count = 0
+    while ($('.target') && count++ < 20) {
+      click('.target')
+      if (count === 4) click('#pulse')
+    }
+    assert.ok(count >= 9 && count <= 13)
+  }
   click('#lang')
   assert.match($('#status').textContent, /2\/3/)
   click('#lang')
-  click('#object')
-  enter('TEST')
+  winDuel()
   await flush()
-  click('#continue')
+  t.mock.timers.tick(1250)
   await flush()
   assert.ok($('.grid'))
   assert.match($('#status').textContent, /3\/3/)
   click('#home')
   click('#confirmHome')
+  await start()
+  click('#robot')
+  click('#object')
+  for (let i = 0; i < 175 && raf; i++) raf((clock += 100))
+  assert.equal($('#object'), null)
+  assert.match($('#status').textContent, /2\/3/)
+  click('#quit')
+  ending('Access Denied')
   await start()
   complete()
   ending('Perfect Machine')
@@ -247,9 +273,9 @@ test('playable UI branches and replay, with synthetic API fixtures', async (t) =
   complete()
   ending('Certified Human')
   await start()
-  click('#receipt')
+  click('#fileInfo')
   click('#audit')
-  enter('123ABC')
+  enter('human.txt')
   ending('Administrator')
   await start()
   for (let i = 0; i < 2; i++) {
@@ -258,17 +284,12 @@ test('playable UI branches and replay, with synthetic API fixtures', async (t) =
   }
   click('#robot')
   assert.equal($('#retry'), null)
-  click('#object')
-  click('#back')
-  assert.equal($('#retry'), null)
-  click('#object')
-  pick('#123ABC')
+  winDuel()
   click('#continue')
   assert.ok($('#box2'))
   assert.match($('#status').textContent, /1\/3/)
   click('#submit')
-  click('#object')
-  pick('#123ABC')
+  winDuel()
   click('#continue')
   assert.ok($('#block0'))
   click('#submit')
@@ -378,4 +399,20 @@ test('combat inherits health and cannot trade its last life or heal beyond three
   const injured = new Battle(true, 2)
   injured.tick(120000)
   assert.equal(injured.lives, 2)
+})
+
+test('duel works at zero lives, charges time lock and cannot continue after timeout', () => {
+  const d = new Duel('QWEASDZXC', 0)
+  d.tick(1000)
+  for (const k of 'QWEA') d.hit(k)
+  assert.ok(d.pulse())
+  const time = d.time
+  d.tick(2000)
+  assert.equal(d.time, time)
+  d.tick(500)
+  d.tick(16000)
+  d.hit('S')
+  assert.equal(d.result, 'denied')
+  assert.equal(d.hits, 'QWEA')
+  assert.equal(d.lives, 0)
 })

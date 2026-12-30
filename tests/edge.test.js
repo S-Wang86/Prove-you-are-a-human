@@ -4,7 +4,7 @@ import { build } from 'esbuild'
 import { Miniflare, Response, convertV4MiniflareOptions } from 'miniflare'
 import { readFile } from 'node:fs/promises'
 
-test('Worker validates provider, consumes a nonce only once and persists the receipt', async (t) => {
+test('Worker validates provider, consumes a nonce only once and requires a second verification', async (t) => {
   const config = JSON.parse(await readFile(new URL('../wrangler.jsonc', import.meta.url)))
   const origin = 'https://game.example'
   const bundle = await build({
@@ -24,6 +24,7 @@ test('Worker validates provider, consumes a nonce only once and persists the rec
     format: 'esm',
     external: ['cloudflare:workers'],
   })
+  let checkpoint
   const mf = new Miniflare(
     convertV4MiniflareOptions({
       modules: true,
@@ -44,7 +45,8 @@ test('Worker validates provider, consumes a nonce only once and persists the rec
         return Response.json({
           success: data.get('response') === 'ok',
           hostname: 'game.example',
-          action: 'human_transfer',
+          action: checkpoint ? 'human_recheck' : 'human_transfer',
+          cdata: checkpoint,
         })
       },
     }),
@@ -94,6 +96,21 @@ test('Worker validates provider, consumes a nonce only once and persists the rec
     nonce: sequence.nonce,
     answer: await storage.fixtureAnswer(),
   })
-  assert.match(result.receipt, /^[A-F0-9]{6}$/)
-  assert.equal((await post('puzzle', { id })).receipt, result.receipt)
+  assert.equal(result.step, 4)
+  const gate = await post('puzzle', { id })
+  assert.ok(gate.checkpoint)
+  await post('puzzle', { id, token: 'ok' }, 403)
+  checkpoint = gate.checkpoint
+  const slide = await post('puzzle', { id, token: 'ok' })
+  assert.equal(slide.step, 4)
+  const failed = await post('answer', { id, nonce: slide.nonce, answer: '-1' })
+  const duel = { id, nonce: failed.duel.nonce, appeal: true, answer: failed.duel.pattern }
+  assert.equal((await post('answer', duel)).lives, 3)
+  await post('answer', duel, 409)
+  for (let i = 5; i < 8; i++) {
+    const question = await post('puzzle', { id })
+    assert.equal(question.step, i)
+    await pass(question)
+  }
+  assert.equal((await post('puzzle', { id })).cleared, true)
 })

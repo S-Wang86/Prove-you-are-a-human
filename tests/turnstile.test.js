@@ -17,6 +17,7 @@ test('production UI waits for a token, retries failures, and never uses a mock g
   window.HTMLDialogElement.prototype.close = function () {
     this.open = false
   }
+  let midpoint = false
   let options,
     requests = 0,
     removed = 0
@@ -36,7 +37,18 @@ test('production UI waits for a token, retries failures, and never uses a mock g
       if (requests === 1) return Response.json({}, { status: 403 })
       return Response.json({ id: 'fixture' })
     }
-    if (url === '/api/puzzle') return Response.json({ step: 0, nonce: 'a', images: [''] })
+    if (url === '/api/answer') {
+      midpoint = true
+      return Response.json({ step: 4, passed: true, lives: 2 })
+    }
+    if (url === '/api/puzzle') {
+      if (!midpoint) return Response.json({ step: 0, nonce: 'a', images: [''] })
+      const body = JSON.parse(opts.body)
+      assert.equal(body.id, 'fixture')
+      if (!body.token) return Response.json({ step: 4, checkpoint: 'bound', lives: 2 })
+      assert.equal(body.token, 'second-token')
+      return Response.json({ step: 4, nonce: 'b', images: [''], lives: 2 })
+    }
     throw Error('Unexpected request')
   }
   await import('../game.js')
@@ -64,5 +76,19 @@ test('production UI waits for a token, retries failures, and never uses a mock g
   assert.ok($('#entry'))
   assert.equal(requests, 2)
   assert.equal(removed, 3)
+  $('#entry').value = 'TEST'
+  $('#submit').click()
+  await flush()
+  assert.equal(options.action, 'human_recheck')
+  assert.equal(options.cData, 'bound')
+  options['error-callback']()
+  $('#retry').click()
+  await flush()
+  assert.equal(options.cData, 'bound')
+  options.callback('second-token')
+  await flush()
+  assert.equal(requests, 2)
+  assert.ok($('#slide'))
+  assert.ok($('#status').textContent.includes('2/3'))
   window.close()
 })
