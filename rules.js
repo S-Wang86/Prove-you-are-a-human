@@ -5,19 +5,38 @@ export const endings = {
   denied: ['Access Denied', '拒绝访问'],
   admin: ['Administrator', '管理员'],
 }
-export const newRun = () => ({ step: 0, mistakes: 0, appeals: 0, receipt: '', inspected: false })
+export const maxRetries = 2
+export const serverChecks = 4
+export const lastCheck = 14
+export const newRun = () => ({
+  step: 0,
+  mistakes: 0,
+  retries: maxRetries,
+  failed: false,
+  appeals: 0,
+  receipt: '',
+  inspected: false,
+})
 export function judgment(run) {
   return run.mistakes || run.appeals ? 'human' : 'machine'
 }
 export function challenge(state) {
-  if (state.appeals || !state.receipt || state.step < 3 || state.step > 12) return false
+  if (
+    !state.failed ||
+    state.appeals ||
+    !state.receipt ||
+    state.step <= serverChecks ||
+    state.step > lastCheck
+  )
+    return false
   state.appeals++
+  state.failed = false
   state.step++
   return true
 }
 export function administrator(run, entry) {
   return (
-    run.inspected && run.step >= 8 && !!run.receipt && entry.trim().toUpperCase() === run.receipt
+    run.inspected && run.step >= 10 && !!run.receipt && entry.trim().toUpperCase() === run.receipt
   )
 }
 export function shuffle(values) {

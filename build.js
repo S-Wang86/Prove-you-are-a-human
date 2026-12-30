@@ -20,6 +20,7 @@ for (const file of [
   'config.js',
   'battle.js',
   'rules.js',
+  'score.js',
   'style.css',
   'assets',
 ]) {

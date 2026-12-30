@@ -1,10 +1,16 @@
-# Prove You Are a Human · Humanity OS 2.1
+# Prove You Are a Human · Humanity OS 2.2
 
 [Play the full game](https://humanity-os.shaofu-wang86.workers.dev/) · [Original seven checks](https://github.com/S-Wang86/Prove-you-are-a-human/tree/b0a1b0ff43be928d4fc879ffb4f9c3fa60a851a4)
 
 点击「下载文件」开始 12 关主线。想先体验战斗，可在「新手引导」里选择「练习异议与战斗」。界面右上角可切换语言。
 
 A bilingual, single-player browser game. The transfer of a 1 KB file escalates into an argument with a machine. An objection can overturn a ruling or start a fight.
+
+## Version 2.2
+
+After Turnstile, complete four single-use server checks (text, traffic lights, orientation and ordered symbols). An incorrect submission consumes the question. You can retry twice across all 14 checks. The server closes the initial verification session after three errors. Transport errors, stale nonces and refreshes are free. After receiving a receipt, object to one failed story check to revive and advance one step. This does not replenish retries. Fighting the examiner is a separate route with its own ending.
+
+Combat starts with Arc Relay, Time Lock or Blood Pact. Pair the core with a highlighted upgrade to evolve it. Each draft has three distinct options and you can reroll once per battle. The boss sends paired strikes every third attack. The music menu controls a repeating rhythm built from your actions or a local song you select. Songs never leave the browser and are discarded when the tab closes.
 
 ## Local play
 
@@ -15,9 +21,9 @@ npm ci
 npm run dev
 ```
 
-Open http://127.0.0.1:4173/ and press Download file. The language toggle switches between English and Simplified Chinese. Click HUMANITY OS to abandon a run. The folder shows saved endings and hints. Only the language, sound preference, tutorial completion flag and unlocked endings persist across reloads.
+Open http://127.0.0.1:4173/ and press Download file. The language toggle switches between English and Simplified Chinese. Click HUMANITY OS to abandon a run. The folder shows saved endings and hints. Only the language, audio preferences, tutorial completion flag and unlocked endings persist across reloads.
 
-With no keys, dev mode binds to loopback and explicitly skips the third-party check. Both randomized visual tasks still require the Node service. Opening index.html directly or serving the project through a static server alone will not work.
+With no keys, dev mode binds to loopback and explicitly skips the third-party check. All four randomized visual tasks still require the Node service. Opening index.html directly or serving the project through a static server alone will not work.
 
 ## Turnstile sandbox
 
@@ -25,7 +31,7 @@ Run npm run turnstile and open http://127.0.0.1:4174/. This separate loopback mo
 
 ## Cloudflare Workers deployment
 
-The live version runs as a Worker with static assets and a SQLite-backed Durable Object per verified session. Only dist/ is public. The two visual checks use the same session rules as the Node server. The Worker builds letter outlines ahead of time and randomizes each challenge at runtime. The alarm deletes session state after 30 minutes. The Worker limits submissions to 120 per minute per IP at each edge location.
+The live version runs as a Worker with static assets and a SQLite-backed Durable Object per verified session. Only dist/ is public. The four visual checks use the same session rules as the Node server. The Worker builds letter outlines ahead of time and randomizes each challenge at runtime. The alarm deletes session state after 30 minutes. The Worker limits submissions to 120 per minute per IP at each edge location.
 
 1. Run npm ci and npm test. The build copies game assets to dist/ and prepares private font outlines in .generated/.
 2. For a new installation change the Worker name, GAME_ORIGIN and public TURNSTILE_SITE_KEY in wrangler.jsonc. Allow the exact game hostname in your own Managed widget. Never place the secret in this file.
@@ -38,10 +44,10 @@ The live version runs as a Worker with static assets and a SQLite-backed Durable
 1. Set up a [Managed Turnstile widget](https://developers.cloudflare.com/turnstile/get-started/widget-management/dashboard/) for the public **frontend hostname**. For the existing GitHub Pages frontend use Rest of World, s-wang86.github.io and no pre-clearance. Serve the app over HTTPS. Keep the API secret out of source, the browser, build output and logs.
 2. Supply TURNSTILE_SITE_KEY, TURNSTILE_SECRET_KEY and GAME_ORIGIN in the hosting environment. GAME_ORIGIN is the exact frontend origin, e.g. https://s-wang86.github.io with no trailing slash or repo path. A local .env ignored by Git is also supported. Use .env.example for variable names.
 3. Run npm ci --omit=dev and npm start behind an HTTPS reverse proxy. Default bind is 127.0.0.1:4173. Set HOST and PORT to match the deployment environment. Use one Node process. Serve only the provided HTTP app, never the repository directory as a public document root.
-4. For GitHub Pages, provision the Node API separately first. Set API_ORIGIN in config.js to that public HTTPS API origin. Publish only index.html, style.css, game.js, config.js, battle.js, rules.js and assets/ as the static site. For a single-origin deployment leave API_ORIGIN empty.
-5. Check that a real widget result is accepted on the configured hostname, a provider error allows retry, and the two game checks issue a receipt. Production mode rejects missing credentials and official dummy keys. It never grants a session from a simulated widget response.
+4. For GitHub Pages, provision the Node API separately first. Set API_ORIGIN in config.js to that public HTTPS API origin. Publish only index.html, style.css, game.js, score.js, config.js, battle.js, rules.js and assets/ as the static site. For a single-origin deployment leave API_ORIGIN empty.
+5. Check that a real widget result is accepted on the configured hostname, a provider error allows retry, and the four game checks issue a receipt. Production mode rejects missing credentials and official dummy keys. It never grants a session from a simulated widget response.
 
-The server calls [Siteverify](https://developers.cloudflare.com/turnstile/get-started/server-side-validation/) immediately and checks success, hostname and action. The token is not a game receipt. A game session expires after 30 minutes, each task after three minutes. Refresh replaces the current task. Failed validation and replayed answers cannot advance it. Completed receipts are issued after the two visual checks. Puzzle state is held in process memory and is lost on restart. After the receipt, the narrative is client-side. The Administrator ending is fictional. The file contains no private data and is not an access-control mechanism.
+The server calls [Siteverify](https://developers.cloudflare.com/turnstile/get-started/server-side-validation/) immediately and checks success, hostname and action. The token is not a game receipt. A game session expires after 30 minutes, each task after three minutes. Refresh replaces the current task. Failed validation and replayed answers cannot advance it. Completed receipts are issued after the four visual checks. Puzzle state is held in process memory and is lost on restart. After the receipt, the narrative is client-side. The Administrator ending is fictional. The file contains no private data and is not an access-control mechanism.
 
 ## Controls and verification
 
@@ -51,7 +57,7 @@ Use tapping, clicking or keyboard controls. Follow letter prompts in battle. For
 
 For the development tests use Node.js 24 or 22.19+. Run npm test for API, UI fixture, combat, persistence and branch tests. The UI integration tests use isolated DOM fixtures and stubbed provider responses. The Miniflare test exercises the Worker with a local Siteverify fixture, including simultaneous attempts against the same nonce. The test suite never sends production credentials. For manual release checks test keyboard and touch, an expired challenge, a lost connection, reloading the archive and a full playthrough of every route on the target host.
 
-If hosting the Node server separately, configure rate limits at the edge. The local service's IP budget uses the immediate socket address, so a shared reverse proxy can group players together. The two visual puzzles and Stroop test are not yet fully accessible for players who cannot see the images or distinguish the colors. No analytics or personal accounts are required.
+If hosting the Node server separately, configure rate limits at the edge. The local service's IP budget uses the immediate socket address, so a shared reverse proxy can group players together. The visual puzzles and Stroop test are not yet fully accessible for players who cannot see the images or distinguish the colors. No analytics or personal accounts are required.
 
 ## Assets
 

@@ -1,4 +1,5 @@
 import { randomBytes, randomInt } from 'node:crypto'
+import { maxRetries, serverChecks } from './rules.js'
 import { Buffer } from 'node:buffer'
 export const alphabet = 'ACDEFGHJKMNPRTUVWXY234679'
 const ttl = 180_000
@@ -75,6 +76,32 @@ function tile(light) {
       '</g></svg>',
   )
 }
+function plate(art, angle) {
+  return image(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-50 -50 100 100"><rect x="-50" y="-50" width="100" height="100" fill="hsl(${randomInt(170, 221)},25%,85%)"/><path d="M-50 ${randomInt(-35, 36)}Q0 12 50 -24M-38 -50L10 50" stroke="#668" opacity=".32" fill="none"/><g transform="rotate(${angle})" fill="none" stroke="#192239" stroke-linejoin="round" stroke-linecap="round" stroke-width="6">${art}</g></svg>`,
+  )
+}
+function sequence() {
+  const paths = [
+    'M-24 -24H24V24H-24Z',
+    'M0 -29L29 22H-29Z',
+    'M-26 0a26 26 0 1 1 52 0a26 26 0 1 1 -52 0',
+    'M-24 -24L24 24M-24 24L24 -24',
+    'M0 -30L9 -9L31 -9L14 5L19 28L0 15L-19 28L-14 5L-31 -9L-9 -9Z',
+    'M0 -26V26M-26 0H26',
+    'M-24 -19H24M-24 0H24M-24 19H24',
+    'M5 -31L-22 3H-2L-7 31L23 -6H2Z',
+    'M-25 -10L0 15L25 -10',
+  ]
+  function draw(n) {
+    const pool = Array.from({ length: 9 }, (_, i) => i)
+    return Array.from({ length: n }, () => pool.splice(randomInt(pool.length), 1)[0])
+  }
+  const layout = draw(9),
+    pick = draw(3)
+  const render = (i) => plate(`<path d="${paths[layout[i]]}"/>`, randomInt(-11, 12))
+  return { answer: pick.join(','), images: [...pick.map(render), ...layout.map(render)] }
+}
 export function makePuzzle(step, captcha) {
   if (step === 0) {
     const set = alphabet
@@ -84,6 +111,19 @@ export function makePuzzle(step, captcha) {
       images: [image(captcha(answer, { width: 270, height: 85, fontSize: 58, noise: 3 }))],
     }
   }
+  if (step === 2) {
+    const turns = randomInt(1, 8)
+    return {
+      answer: String(8 - turns),
+      images: [
+        plate(
+          '<circle r="43" stroke="#8495a1" stroke-width="2"/><path d="M0 -31L24 2H10V28H-10V2H-24Z" fill="#b7e044"/>',
+          turns * 45,
+        ),
+      ],
+    }
+  }
+  if (step === 3) return sequence()
   const selected = new Set(),
     n = randomInt(2, 5)
   while (selected.size < n) selected.add(randomInt(9))
@@ -95,19 +135,28 @@ export function makePuzzle(step, captcha) {
 
 export function advance(s, path, body, t, generate) {
   const json = (data, status = 200) => ({ data, status })
+  s.mistakes ??= 0
+  if (s.mistakes > maxRetries) return json({ denied: true, mistakes: s.mistakes })
   if (s.receipt) return json({ receipt: s.receipt, step: s.step })
   if (path === '/api/puzzle') {
     const { images, answer } = generate(s.step)
     s.task = { nonce: uid(), answer, until: t + ttl }
-    return json({ step: s.step, nonce: s.task.nonce, images })
+    return json({ step: s.step, nonce: s.task.nonce, images, mistakes: s.mistakes })
   }
   if (path !== '/api/answer') return json({}, 404)
   if (!s.task || s.task.until <= t || s.task.nonce !== body.nonce)
     return json({ error: 'refresh' }, 409)
   const { answer } = s.task
   delete s.task
-  if (typeof body.answer !== 'string' || body.answer.trim().toUpperCase() !== answer)
-    return json({ passed: false, step: s.step })
-  if (++s.step === 2) s.receipt = randomBytes(3).toString('hex').toUpperCase()
+  if (typeof body.answer !== 'string' || body.answer.trim().toUpperCase() !== answer) {
+    s.mistakes++
+    return json({
+      passed: false,
+      step: s.step,
+      mistakes: s.mistakes,
+      denied: s.mistakes > maxRetries,
+    })
+  }
+  if (++s.step === serverChecks) s.receipt = randomBytes(3).toString('hex').toUpperCase()
   return json({ passed: true, step: s.step, receipt: s.receipt })
 }

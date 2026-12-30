@@ -1,5 +1,9 @@
+import { Soundboard } from './score.js'
 import {
   endings,
+  maxRetries,
+  serverChecks,
+  lastCheck,
   newRun,
   judgment,
   challenge,
@@ -56,7 +60,42 @@ const btn = (id, label, cls = '') =>
 const on = (id, fn) => {
   $('#' + id).onclick = fn
 }
+let board,
+  pausedBeat = false,
+  intensity = 2,
+  bgVolume = read('bgVolume', 0.46)
+function unlock() {
+  if (!window.AudioContext) return
+  try {
+    audio ??= new window.AudioContext()
+    if (audio.state === 'suspended') audio.resume().catch(() => {})
+    if (!board) {
+      board = new Soundboard(audio)
+      syncBoard()
+    }
+  } catch {}
+}
+function syncBoard() {
+  const active = !!screen && screen !== 'home'
+  const paused = document.hidden || (screen === 'combat' && pausedBeat)
+  board?.update({
+    enabled: sound,
+    active,
+    paused,
+    stage: screen === 'combat' ? intensity : run?.step >= 10 ? 1 : 0,
+    volume: bgVolume,
+  })
+}
+document.addEventListener('visibilitychange', syncBoard)
+document.addEventListener(
+  'click',
+  () => {
+    if (sound) unlock()
+  },
+  { capture: true },
+)
 function tone(hz = 520) {
+  if (sound) board?.remember(hz)
   if (!sound || !window.AudioContext) return
   try {
     audio ??= new AudioContext()
@@ -105,6 +144,7 @@ function header() {
   $('#archive').ariaLabel = tr('Endings', '结局') + ' ' + found.size + '/5'
   $('#lang').textContent = zh ? '中' : 'EN'
   $('#lang').ariaLabel = tr('切换到中文', 'Switch to English')
+  $('#music').ariaLabel = tr('Music', '音乐')
   $('#sound').innerHTML = icon(sound ? 'on' : 'off')
   $('#sound').ariaLabel = sound ? tr('Mute', '静音') : tr('Enable sound', '开启音效')
   $('#lang').disabled = !!battle || screen === 'loading'
@@ -115,6 +155,11 @@ function show(kind, title, body, status, meta, theme = '') {
   lifetime++
   if (modal.open) modal.close()
   screen = kind
+  if (kind !== 'combat') {
+    pausedBeat = false
+    intensity = 2
+  }
+  syncBoard()
   header()
   document.body.dataset.mode = theme
   document.body.dataset.view = kind
@@ -160,14 +205,15 @@ function dialog(html) {
 function guide() {
   dialog(`<h2>${tr('How to play', '新手引导')}</h2>
     <div class="instructions">
-    <div><b>01</b><p>${tr('Download human.txt. Solve two visual checks to get a receipt. A wrong answer can be retried.', '点击下载 human.txt。通过两道图文验证取得回执，答错可重试。')}</p></div>
-    <div><b>02</b><p>${tr('Keep the receipt. Press 異議！ to challenge the system. Your receipt can waive one check per run.', '保留回执。遇到不合理要求时，点「異議！」提出质疑。每局可以凭回执豁免一关。')}</p></div>
-    <div><b>03</b><p>${tr('Fight three waves and a boss. Each wave offers upgrades. Space fires a charged pulse.', '也可以挑战审核员。打过三波敌人，每波选一次强化。蓄满能量后点脉冲或按空格，最后击破首领。')}</p></div>
+    <div><b>01</b><p>${tr('Get a receipt after four visual checks. You have two retries for the entire run. Network errors are free.', '点击下载，完成四道图形验证取得回执。整局共两次重试，网络异常不扣次数。')}</p></div>
+    <div><b>02</b><p>${tr('After a failed check, use 異議！ once to revive and pass that check. Fight the examiner separately to challenge the verdict.', '取得回执后，答错时可以用一次「異議！」复活并通过该关。也可单独挑战审核员。')}</p></div>
+    <div><b>03</b><p>${tr('Choose a core, then a matching upgrade to evolve it. Fire a charged pulse with Space or the Pulse button.', '战斗先选核心，再选匹配的强化使它进化。每场可重抽一次。蓄满能量时点脉冲或按空格。')}</p></div>
     </div>
     ${screen === 'home' ? btn('drill', tr('Practice objection & combat', '练习异议与战斗')) : ''}`)
   if (screen === 'home')
     on('drill', () => {
       modal.close()
+      tone(440)
       mockTrial()
     })
 }
@@ -203,7 +249,49 @@ on('sound', () => {
   sound = !sound
   save('sound', sound)
   header()
+  if (sound) unlock()
+  syncBoard()
   tone()
+})
+on('music', () => {
+  unlock()
+  dialog(`<h2>${tr('Music', '音乐')}</h2>
+ <p>${tr('Your actions build a repeating rhythm. Select a local track to play it instead. Audio stays on this device.', '操作音会叠成循环节奏。也可选择本地歌曲作为背景音乐，文件仅在本机播放。')}</p>
+ <label>${tr('Background volume', '背景音量')} <output id="percent"></output>
+ <input id="volume" type="range" min="0" max="100" value="${Math.round(bgVolume * 100)}"></label>
+ <input id="song" type="file" accept="audio/*">
+ <div id="audioInfo" role="status"></div>
+ ${btn('resetMusic', tr('Use game rhythm', '恢复游戏节奏'), 'alt')}`)
+  const status = $('#audioInfo')
+  function updateMusic() {
+    $('#percent').textContent = Math.round(bgVolume * 100) + '%'
+    status.textContent = !sound
+      ? tr('Muted. Use the speaker button to enable audio.', '已静音。点击扬声器开启声音。')
+      : board?.track
+        ? tr('Local track · loop', '本地歌曲 · 循环播放')
+        : tr('Interactive rhythm', '互动节奏')
+    syncBoard()
+  }
+  $('#volume').oninput = (e) => {
+    bgVolume = e.target.value / 100
+    save('bgVolume', bgVolume)
+    updateMusic()
+  }
+  $('#song').onchange = (e) => {
+    const file = e.target.files[0]
+    if (!file || !board) return
+    board.useFile(file, () => {
+      syncBoard()
+      status.textContent = tr('Cannot play this format.', '无法播放此格式。')
+    })
+    updateMusic()
+  }
+  on('resetMusic', () => {
+    board?.useFile(null)
+    $('#song').value = ''
+    updateMusic()
+  })
+  updateMusic()
 })
 on('lang', () => {
   if (battle) return
@@ -215,6 +303,7 @@ on('lang', () => {
   if (screen === 'gate') return turnstileGate()
   if (screen === 'failed') return fail(false)
   if (screen === 'drill') return mockTrial()
+  if (screen === 'revived') return mockRevive()
   if (screen === 'mockEnd') return practiceEnd()
   if (screen === 'appeal') return appeal()
   if (screen === 'briefing') return briefing()
@@ -355,6 +444,14 @@ async function getPuzzle() {
     const data = await api('puzzle', { id: run.id })
     if (id !== lifetime) return
     if (data.receipt) return verified(data.receipt)
+    if (data.denied) {
+      run.mistakes = data.mistakes ?? maxRetries + 1
+      return end('denied')
+    }
+    if (data.mistakes > run.mistakes) {
+      run.mistakes = data.mistakes
+      return fail(false)
+    }
     task = data
     run.step = task.step + 1
     puzzleUI()
@@ -368,7 +465,14 @@ async function submitPuzzle(value) {
     const data = await api('answer', { id: run.id, nonce: task.nonce, answer: value })
     if (id !== lifetime) return
     if (data.receipt) return verified(data.receipt)
-    if (data.passed) return getPuzzle()
+    if (data.denied) {
+      run.mistakes = data.mistakes
+      return end('denied')
+    }
+    if (data.passed) {
+      tone(340 + run.step * 105)
+      return getPuzzle()
+    }
     fail()
   } catch (e) {
     if (id === lifetime) serviceError(e.status === 410 ? connect : getPuzzle)
@@ -378,7 +482,7 @@ function verified(receipt) {
   if (!/^[0-9A-F]{6}$/.test(receipt)) return serviceError(connect)
   task = null
   run.receipt = receipt
-  run.step = 3
+  run.step = serverChecks + 1
   tone(840)
   intro()
 }
@@ -389,13 +493,15 @@ function intro() {
     `<div class="pad"><h2>${tr('Verification passed.', '验证通过。')}</h2>
    <div class="notice hot">✓ ${tr('Receipt', '回执')} #${run.receipt}</div>
    <p>${tr('We have verified a human. Now prove that you are the same human who just completed verification.', '我们确认有一名人类通过了验证。现在，请证明你就是刚才那名人类。')}</p>
-   <div class="row">${btn('next', tr('Continue', '继续'))}${objection()}</div></div>`,
+   <div class="row">${btn('next', tr('Continue', '继续'))}${fightButton()}</div></div>`,
     tr('Transfer paused', '传输暂停'),
     '0 / 1 KB',
   )
   on('next', level)
-  on('object', object)
+  on('fight', briefing)
 }
+const fightButton = () => btn('fight', tr('Fight the examiner', '挑战审核员'), 'danger')
+const budget = () => tr('Retries left ', '剩余重试 ') + run.retries + '/' + maxRetries
 const objection = () =>
   btn(
     'object',
@@ -423,29 +529,29 @@ function cutIn() {
 function frame(title, copy, contents) {
   const st = run.step
   const status =
-    st <= 2
+    st <= serverChecks
       ? mode.mode === 'local'
         ? tr('Local CAPTCHA', '本地验证码')
         : mode.mode === 'sandbox'
           ? tr('Turnstile · TEST', 'Turnstile · 测试')
           : tr('Gate verified', '入口验证通过')
-      : st < 8
+      : st < 10
         ? tr('Under review', '审查中')
         : tr('Trust declining', '信任度下降')
   show(
     'task',
-    tr('Verification', '验证') + ' / ' + String(st).padStart(2, '0') + ' / 12',
-    `<div id="progress"><div style="width:${((st - 1) * 100) / 12}%"></div></div>
+    tr('Verification', '验证') + ' / ' + String(st).padStart(2, '0') + ' / ' + lastCheck,
+    `<div id="progress"><div style="width:${((st - 1) * 100) / lastCheck}%"></div></div>
     <section class="pad"><h2>${title}</h2><p>${copy}</p>${contents}
-    ${st > 2 ? '<div class="row">' + objection() + '</div>' : ''}</section>`,
-    status,
+    ${run.receipt ? '<div class="row">' + fightButton() + '</div>' : ''}</section>`,
+    status + ' · ' + budget(),
     run.receipt
       ? `<button id="receipt">${tr('Receipt', '回执')} #${run.receipt}</button>`
       : 'human.txt',
-    st >= 11 ? 'war' : st >= 8 ? 'anger' : '',
+    st >= 13 ? 'war' : st >= 10 ? 'anger' : '',
   )
-  if (st > 2) {
-    on('object', object)
+  if (run.receipt) {
+    on('fight', briefing)
     on('receipt', inspect)
   }
 }
@@ -475,7 +581,7 @@ function puzzleUI() {
       `<div class="center"><img class="captcha" alt="CAPTCHA" src="${task.images[0]}"></div>${textBox(5)}<div class="row">${refresh}${submit()}</div>`,
     )
     input(submitPuzzle)
-  } else {
+  } else if (task.step === 1) {
     frame(
       tr('Traffic lights', '交通信号灯'),
       tr('Select every square containing a traffic light.', '选中所有包含交通信号灯的方格。'),
@@ -492,15 +598,61 @@ function puzzleUI() {
         }),
     )
     on('submit', () => submitPuzzle([...selected].sort().join(',')))
+  } else if (task.step === 2) {
+    frame(
+      tr('Recover orientation', '校正方向'),
+      tr('Point the arrow straight up. Each turn is 45°.', '将箭头转到正上方，每次旋转 45°。'),
+      `<div class="dial"><img id="arrow" alt="${tr('Arrow', '箭头')}" src="${task.images[0]}"></div>
+    <div class="row">${btn('left', '↶ 45°', 'alt')}${btn('right', '↷ 45°', 'alt')}</div><div class="row">${refresh}${submit()}</div>`,
+    )
+    let turns = 0
+    function turn(by) {
+      turns += by
+      $('#arrow').style.transform = 'rotate(' + turns * 45 + 'deg)'
+      tone(400 + 30 * (turns % 8))
+    }
+    on('left', () => turn(-1))
+    on('right', () => turn(1))
+    on('submit', () => submitPuzzle(String(((turns % 8) + 8) % 8)))
+  } else {
+    const img = (src) => `<img alt="" src="${src}">`
+    frame(
+      tr('Match in order', '依次点选'),
+      tr(
+        'Select the three symbols from left to right. Tap again to undo.',
+        '按上方从左到右的顺序点选三个图案。再次点选可撤销。',
+      ),
+      `<div class="pattern">${task.images.slice(0, 3).map(img).join('')}</div><div class="grid sequence">${task.images
+        .slice(3)
+        .map((src, i) => `<button aria-label="${i + 1}" aria-pressed="false">${img(src)}</button>`)
+        .join('')}</div><div class="row">${refresh}${submit()}</div>`,
+    )
+    const chosen = [],
+      tiles = [...document.querySelectorAll('.sequence button')]
+    $('#submit').disabled = true
+    tiles.forEach(
+      (b, i) =>
+        (b.onclick = () => {
+          if (chosen.includes(i)) chosen.splice(chosen.indexOf(i), 1)
+          else if (chosen.length < 3) chosen.push(i)
+          tiles.forEach((tile, n) => {
+            tile.dataset.order = chosen.indexOf(n) + 1
+            tile.ariaPressed = String(chosen.includes(n))
+          })
+          $('#submit').disabled = chosen.length !== 3
+          tone(385 + chosen.length * 95)
+        }),
+    )
+    on('submit', () => submitPuzzle(chosen.join(',')))
   }
   on('refresh', getPuzzle)
 }
 function inspect() {
   run.inspected = true
   dialog(`<h3>${tr('Transfer receipt', '传输回执')}</h3><div class="notice">HUMAN / #${run.receipt}<br>human.txt · 1024 B<br>${tr('Identity confirmed', '已确认身份')}</div>
-   <p>${run.step >= 8 ? tr('Audit exception: the case owner can sign in with the receipt number.', '审计例外：回执持有人可凭回执编号登录。') : tr('Keep for your records. Audit tools unlock at check 08.', '请妥善保管。审核工具将在第 08 关开放。')}</p>
-   ${run.step >= 8 ? btn('audit', tr('Inspect permissions', '查看权限'), 'alt') : ''}`)
-  if (run.step >= 8)
+   <p>${run.step >= 10 ? tr('Audit exception: the case owner can sign in with the receipt number.', '审计例外：回执持有人可凭回执编号登录。') : tr('Keep for your records. Audit tools unlock at check 10.', '请妥善保管。审核工具将在第 10 关开放。')}</p>
+   ${run.step >= 10 ? btn('audit', tr('Inspect permissions', '查看权限'), 'alt') : ''}`)
+  if (run.step >= 10)
     on('audit', () => {
       dialog(
         `<h3>${tr('Owner override', '所有者权限')}</h3><p>${tr('Enter the six characters after # to take over this review.', '输入 # 后的六位字符，接管本次审核。')}</p>${textBox(6)}<small id="feedback" role="alert"></small>${submit()}`,
@@ -522,6 +674,9 @@ function fail(count = true) {
     run.mistakes++
     tone(132)
   }
+  run.failed = true
+  const canRevive = run.receipt && !run.appeals
+  if (!run.retries && !canRevive) return end('denied')
   show(
     'failed',
     tr('Review notice', '审核通知'),
@@ -529,14 +684,22 @@ function fail(count = true) {
   <h2>${tr('BOT DETECTED', '发现机器人')}</h2>
   <p>${tr('You made a mistake. No real human would ever do that.', '你犯了错。真正的人类从不犯错。')}</p>
   <div class="notice">${hint()}</div>
-  <div class="row">${btn('retry', tr('Try again', '重试'))}${run.receipt ? objection() : ''}</div>
+  <div class="row">${run.retries ? btn('retry', tr('Retry', '重试') + ' · ' + run.retries + '/' + maxRetries) : ''}${canRevive ? objection() : ''}</div>
+  ${canRevive ? '<small>' + tr('One use · revive and pass this check.', '仅限一次 · 复活并通过本关。') + '</small>' : ''}
+  ${run.receipt && run.retries ? fightButton() : ''}
   <button class="text" id="quit">${tr('Accept fate', '接受裁决')}</button></div>`,
     tr('Review failed', '审核失败'),
     'ERR / 403',
     'war',
   )
-  on('retry', run.receipt ? level : getPuzzle)
-  if (run.receipt) on('object', object)
+  if (run.retries)
+    on('retry', () => {
+      run.retries--
+      run.failed = false
+      run.receipt ? level() : getPuzzle()
+    })
+  if (canRevive) on('object', object)
+  if ($('#fight')) on('fight', briefing)
   on('quit', () => end('denied'))
 }
 function hint() {
@@ -544,6 +707,8 @@ function hint() {
     '',
     tr('Try another five-character code.', '试试下一组五位字符。'),
     tr('Only the three-lamp signals count.', '只选有三盏灯的信号灯。'),
+    tr('The arrowhead should point to twelve o’clock.', '箭头要指向十二点。'),
+    tr('Match the symbols in the order shown.', '从左往右看清图案的顺序。'),
     tr('Read the six characters after #.', '查看 # 后的六个字符。'),
     tr('Use the ink, not the word.', '看字的颜色，忽略字义。'),
     tr('Start with N. Keep the spaces.', '从 N 开始，保留空格。'),
@@ -564,37 +729,27 @@ function appeal() {
     <p>${tr('EXAMINER / Our records show you were never verified.', '審查官　「紀錄顯示，你從未通過驗證。」')}</p>
     <div class="notice">✓ ${tr('Evidence · Human confirmed', '證物 · 人類身分已確認')} · #${run.receipt}</div>
     ${btn('proof', tr('Present receipt', '出示回執'))}
-    ${btn('fight', tr('Challenge the examiner', '挑戰審查官'), 'danger')}
+
     <button class="text" id="back">${tr('Return to the check', '返回審查')}</button></div></div>`,
     tr('Decision pending', '等待裁決'),
     '#' + run.receipt,
     'anger',
   )
-  if (run.appeals) {
-    $('#proof').disabled = true
-    $('#proof').textContent = tr('Receipt already used', '回執已使用')
-    $('#panel p').textContent = tr(
-      'A single receipt cannot prove that you are human twice. All further appeals will be settled by combat.',
-      '審查官　「同一張回執不得重複舉證。若仍有異議，請上場應戰。」',
-    )
-  } else {
-    $('#proof').textContent += tr(' · one use', ' · 僅限一次')
-    on('proof', () => {
-      if (challenge(run)) {
-        tone(770)
-        result()
-      }
-    })
-  }
-  on('fight', briefing)
-  on('back', level)
+  $('#proof').textContent += tr(' · revive once', ' · 復活一次')
+  on('proof', () => {
+    if (challenge(run)) {
+      tone(770)
+      result()
+    }
+  })
+  on('back', () => fail(false))
 }
 function result() {
   show(
     'answer',
     tr('Appeal upheld', '異議裁決'),
     `<div class="pad"><h2>${tr('Objection sustained.', '異議成立！')}</h2>
-    <p>${tr('Check waived. Your willingness to question us has been noted in your permanent record.', '本關豁免。你質疑系統的行為已被永久記錄。')}</p>
+    <p>${tr('Revived. This check is cleared. Your remaining retries are unchanged.', '復活成功，本關通過。剩餘重試次數不變。')}</p>
     ${btn('continue', tr('Proceed', '继续'))}</div>`,
     tr('Receipt accepted', '回執有效'),
     '#' + run.receipt,
@@ -606,16 +761,29 @@ function mockTrial() {
     'drill',
     tr('Practice / Court', '練習 / 審理'),
     `<div class="pad"><h2>${tr('Your turn to object.', '輪到你提出異議。')}</h2>
-    <p>${tr('The examiner denies your receipt. Object to start an untimed combat drill. Practice does not unlock endings.', '審查官拒絕承認你的回執。按下「異議！」開始不限時的戰鬥練習。練習不計入結局。')}</p>
+    <p>${tr('You just failed a check. Use your receipt to revive and clear it. Practice does not unlock endings.', '本關判定失敗。按下「異議！」，憑回執復活並通過本關。練習不計入結局。')}</p>
     ${objection()}${btn('back', tr('Back', '返回'), 'alt')}</div>`,
     'DEMO',
-    '01 / 01',
+    '01 / 02',
     'anger',
   )
   on('object', () => {
-    combat(true, true)
+    mockRevive()
     cutIn()
   })
+  on('back', home)
+}
+function mockRevive() {
+  show(
+    'revived',
+    tr('Practice / Ruling', '練習 / 裁決'),
+    `<div class="pad"><h2>${tr('Revived. Check cleared.', '異議成立！本關通過。')}</h2>
+  <p>${tr('In a real run you continue to the next check. Fighting the examiner is a separate choice.', '正式遊戲會進入下一關。你也可以自行選擇挑戰審查官。')}</p>
+  ${btn('combatDrill', tr('Practice combat', '練習戰鬥'))}${btn('back', tr('Back to home', '返回首頁'), 'alt')}</div>`,
+    'DEMO',
+    '02 / 02',
+  )
+  on('combatDrill', () => combat(true, true))
   on('back', home)
 }
 let lastDrill
@@ -636,9 +804,10 @@ function practiceEnd() {
   on('back', home)
 }
 function combat(practice, training) {
+  tone(392)
   show(
     'combat',
-    practice ? tr('Training room', '训练场') : tr('Final appeal', '最终申诉'),
+    practice ? tr('Training room', '训练场') : tr('Examiner battle', '审判之眼'),
     '',
     practice ? tr('Practice only', '模拟战') : tr('System unstable', '系统不稳定'),
     'ULTIMATE_CAPTCHA.EXE',
@@ -654,24 +823,33 @@ function combat(practice, training) {
   battle = play(panel, tr, finish, tone, {
     training,
     practice,
+    pace: (paused, boss) => {
+      pausedBeat = paused
+      intensity = boss ? 3 : 2
+      syncBoard()
+    },
     trained: () => save('trained', true),
   })
   header()
 }
+let screenBeforeBattle
 function briefing() {
+  if (screen !== 'briefing') screenBeforeBattle = screen
   const guided = !read('trained', false)
   show(
     'briefing',
     tr('Emergency override', '紧急接管'),
     `<div class="briefArt"></div><div class="pad"><h3>ULTIMATE_CAPTCHA.EXE</h3>
-    <p>${tr('Survive three waves. Pick a boost after each one, then destroy the eye. Each missed target costs a life.', '撑过三波攻击，每波后选择一种强化，最后摧毁审判之眼。每次漏击扣一条生命。')}</p>
+    <p>${tr('This ends the review. Choose a core, survive three waves and destroy the eye. Each miss costs a life. Losing ends the run.', '开战后将离开主线。选定核心，撑过三波攻击，击破审判之眼。漏击扣一颗心，战败则本局结束。')}</p>
     ${btn('begin', guided ? tr('Learn the controls', '学习操作') : tr('Fight back', '开始反击'))}
     <div class="row">${btn('alternate', guided ? tr('Skip tutorial', '跳过教学') : tr('Replay tutorial', '重看教学'), 'alt')}${btn('return', tr('Back', '返回'), 'alt')}</div></div>`,
     'HUMANITY OS',
     'SYS / 01',
     'war',
   )
-  on('return', appeal)
+  on('return', () =>
+    run.failed ? fail(false) : screenBeforeBattle === 'intro' ? intro() : level(),
+  )
   on('begin', () => combat(false, guided))
   on('alternate', () => combat(false, !guided))
 }
@@ -695,7 +873,7 @@ function choices(title, copy, options, correct, display = '') {
 }
 function level() {
   switch (run.step) {
-    case 3:
+    case 5:
       frame(
         tr('Prove continuity', '连续性证明'),
         tr(
@@ -706,7 +884,7 @@ function level() {
       )
       input((v) => answer(v === run.receipt))
       break
-    case 4: {
+    case 6: {
       const colors = [
         ['RED', '红色', '#ff756d'],
         ['BLUE', '蓝色', '#77b9ff'],
@@ -726,7 +904,7 @@ function level() {
       )
       break
     }
-    case 5:
+    case 7:
       frame(
         tr('Reverse compliance', '反向服从'),
         tr(
@@ -737,7 +915,7 @@ function level() {
       )
       input((v) => answer(v === 'NAMUH MA I'))
       break
-    case 6: {
+    case 8: {
       const order = shuffle([1, 2, 3, 4, 5, 6, 7, 8, 9]).slice(0, 5)
       frame(
         tr('Temporary memory', '临时记忆'),
@@ -801,7 +979,7 @@ function level() {
       watch()
       break
     }
-    case 7: {
+    case 9: {
       frame(
         tr('Acceptable humanity', '合格的人性'),
         tr(
@@ -825,7 +1003,7 @@ function level() {
       on('submit', () => answer(slider.value === '888'))
       break
     }
-    case 8: {
+    case 10: {
       frame(
         tr('Immediate response', '立即响应'),
         tr(
@@ -852,7 +1030,7 @@ function level() {
       cleanup = () => clearInterval(timer)
       break
     }
-    case 9: {
+    case 11: {
       const labels = [
         tr('Do not download my file', '不要下载我的文件'),
         tr('Do not track me', '不要追踪我'),
@@ -885,7 +1063,7 @@ function level() {
       on('submit', () => answer(checked.join() === 'false,true,false'))
       break
     }
-    case 10: {
+    case 12: {
       const blocks = shuffle([512, 256, 128, 96, 32, 64, 16])
       let total = 0
       frame(
@@ -914,7 +1092,7 @@ function level() {
       on('submit', () => answer(total === 1024 && picked.size === 5))
       break
     }
-    case 11:
+    case 13:
       choices(
         tr('Binding instructions', '强制指令'),
         tr(
@@ -925,7 +1103,7 @@ function level() {
         tr('None', '无解'),
       )
       break
-    case 12:
+    case 14:
       choices(
         tr('Last chance', '最后一次机会'),
         tr(

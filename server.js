@@ -20,6 +20,7 @@ const publicFiles = [
   '/style.css',
   '/game.js',
   '/rules.js',
+  '/score.js',
   '/battle.js',
   '/config.js',
 ]

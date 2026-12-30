@@ -1,7 +1,53 @@
 import { shuffle } from './rules.js'
 const keys = 'QWEASDZXC'
 const thresholds = [5, 12, 20]
+const cores = ['arc', 'ice', 'blood']
+const catalysts = { arc: ['charge', 'chain'], ice: ['clock', 'focus'], blood: ['power', 'pierce'] }
+const colors = { arc: '#52e7ff', ice: '#c7a2ff', blood: '#ff806a' }
 const cards = {
+  arc: [
+    'ϟ',
+    'Arc relay',
+    '电弧中继',
+    'Every third hit adds 1 point, chains if possible or deals +5 to the boss.',
+    '每三连击加 1 分并弹射，或追加 5 点首领伤害。',
+  ],
+  ice: [
+    '❄',
+    'Time lock',
+    '时停回路',
+    'Every fourth hit freezes enemies for 1.2 s. Deal +5 while frozen.',
+    '每四连击冻结全场 1.2 秒。冻结中攻击首领伤害 +5。',
+  ],
+  blood: [
+    '◈',
+    'Blood pact',
+    '血色契约',
+    'Trade 2 lives for +7 boss damage. Heal on every fifth combo hit.',
+    '献祭两颗心，首领伤害 +7。每五连击回复一颗心。',
+  ],
+  echo: [
+    '⟲',
+    'Aftershock',
+    '余震',
+    'Pulse refunds 40 energy and deals 10 more boss damage.',
+    '脉冲返还 40 能量，首领伤害额外 +10。',
+  ],
+  riposte: [
+    '✧',
+    'Reversal',
+    '逆转',
+    'A miss grants 55 energy. Below half health, deal +5 boss damage.',
+    '漏击充能 55。生命低于一半时首领伤害 +5。',
+  ],
+  prism: [
+    '◇',
+    'Prism',
+    '棱镜',
+    'Elites fall in a single strike. Deal +4 to an enraged boss.',
+    '一击击倒精英。对狂暴首领伤害 +4。',
+  ],
+
   clock: ['◷', 'Time warp', '时间扭曲', 'Targets last 40% longer.', '目标停留时间增加 40%。'],
   power: [
     '✹',
@@ -68,6 +114,38 @@ export class Battle {
   offer = []
   perks = new Set()
   saved = false
+  core = null
+  rerolls = 1
+  freeze = 0
+  effect = ''
+  linkedKey = ''
+  shots = 0
+  get evolved() {
+    return !!this.core && catalysts[this.core].some((id) => this.perks.has(id))
+  }
+  links(id) {
+    return this.core && !this.evolved && catalysts[this.core].includes(id)
+  }
+  startDraft() {
+    if (this.lesson || this.core || this.stopped || this.points) return
+    this.offer = shuffle(cores)
+  }
+  draft(exclude = []) {
+    const pool = shuffle(
+      Object.keys(cards).filter(
+        (k) => !cores.includes(k) && !this.perks.has(k) && !exclude.includes(k),
+      ),
+    )
+    const link = pool.find((k) => this.links(k))
+    this.offer = link ? [link, ...pool.filter((k) => !this.links(k)).slice(0, 2)] : pool.slice(0, 3)
+  }
+  reroll() {
+    if (!this.rerolls || !this.offer.length || this.offer.some((k) => cores.includes(k)))
+      return false
+    this.rerolls--
+    this.draft(this.offer)
+    return true
+  }
   constructor(training = false) {
     this.lesson = training ? 1 : 0
   }
@@ -86,6 +164,7 @@ export class Battle {
   miss() {
     this.combo = 0
     this.misses++
+    if (this.perks.has('riposte')) this.energy = Math.min(100, this.energy + 55)
     if (this.lives === 0) {
       if (this.perks.has('second') && !this.saved) {
         this.saved = true
@@ -99,6 +178,10 @@ export class Battle {
     if (this.lesson) {
       if (!this.targets.size)
         this.spawn('ASD'[this.lesson - 1], ['normal', 'shield', 'elite'][this.lesson - 1], 1)
+      return
+    }
+    if (this.freeze > 0) {
+      this.freeze = Math.max(0, this.freeze - ms)
       return
     }
     if (this.perks.has('focus') && this.lives <= 2) ms *= 0.55
@@ -124,10 +207,21 @@ export class Battle {
     const life = { weak: 1650, elite: 2450, shield: 2850, normal: 2200 }[kind]
     const speed = this.boss && this.health <= 50 ? 0.8 : 1
     this.spawn(key, kind, life * (this.perks.has('clock') ? 1.4 : 1) * speed)
-    this.wait = ([1060, 830, 665, 680][this.wave] + Math.random() * 160) * speed
+    if (this.boss && this.core && ++this.shots % 3 === 0 && this.targets.size < 4) {
+      const other = shuffle([...keys]).find((k) => !this.targets.has(k))
+      this.spawn(other, 'weak', life * speed * 1.35)
+    }
+    this.wait = ([860, 830, 665, 680][this.wave] + Math.random() * 160) * speed
   }
   choose(id) {
     if (!this.offer.includes(id)) return false
+    if (cores.includes(id)) {
+      this.core = id
+      if (id === 'blood') this.misses += 2
+      this.offer = []
+      this.wait = 220
+      return true
+    }
     this.perks.add(id)
     if (id === 'armor') {
       this.max += 2
@@ -145,15 +239,15 @@ export class Battle {
       if (!this.health) this.result = 'beyond'
     } else if (this.points >= thresholds[this.wave]) {
       this.points = thresholds[this.wave]
-      this.offer = shuffle(Object.keys(cards).filter((k) => !this.perks.has(k))).slice(0, 3)
+      this.draft()
       this.targets.clear()
     }
   }
   pulse() {
     if (this.lesson || this.stopped || this.energy < 100 || (!this.targets.size && !this.boss))
       return false
-    this.energy = 0
-    if (this.boss) this.health -= 20
+    this.energy = this.perks.has('echo') ? 40 : 0
+    if (this.boss) this.health -= this.perks.has('echo') ? 30 : 20
     else this.points += this.targets.size
     this.targets.clear()
     this.wait = 380
@@ -163,12 +257,14 @@ export class Battle {
   hit(key, kbd = false) {
     const t = this.targets.get(key)
     if (!t || this.stopped) return
+    this.effect = ''
+    this.linkedKey = ''
     if (t.type === 'shield' && !this.perks.has('pierce')) {
       t.hp = kbd ? 0 : t.hp - 1
       if (!t.hp) t.type = 'normal'
       return 'break'
     }
-    if (t.type === 'elite') {
+    if (t.type === 'elite' && !this.perks.has('prism')) {
       t.type = 'quick'
       t.life = t.left = this.perks.has('clock') ? 1400 : 1050
       return 'finish'
@@ -182,13 +278,42 @@ export class Battle {
     this.best = Math.max(this.best, this.combo)
     this.energy = Math.min(100, this.energy + (this.perks.has('charge') ? 30 : 15))
     const chain = this.perks.has('chain') && this.combo % 3 === 0
+    let bonus = 0
+    if (this.core === 'arc' && this.combo % (this.evolved ? 2 : 3) === 0) {
+      this.effect = 'arc'
+      if (this.boss) bonus += 5
+      else {
+        this.linkedKey = this.targets.keys().next().value
+        if (this.linkedKey) this.targets.delete(this.linkedKey)
+        else this.energy = Math.min(100, this.energy + 20)
+        this.points++
+      }
+    }
+    if (this.core === 'ice') {
+      if (this.combo % 4 === 0) {
+        this.freeze = this.evolved ? 2000 : 1200
+        this.effect = 'ice'
+      }
+      if (this.freeze) bonus += this.evolved ? 10 : 5
+    }
+    if (this.core === 'blood') {
+      bonus += 7
+      if (this.combo % (this.evolved ? 3 : 5) === 0) {
+        this.effect = 'blood'
+        if (this.misses) this.misses--
+        else this.energy = Math.min(100, this.energy + 35)
+      }
+    }
+    if (this.perks.has('riposte') && this.lives < this.max / 2) bonus += 5
+    if (this.perks.has('prism') && this.health <= 50) bonus += 4
     if (this.boss) {
       this.health -=
+        bonus +
         10 +
         (this.perks.has('power') ? 6 : 0) +
         (this.perks.has('pierce') ? 2 : 0) +
         (chain ? 8 : 0)
-    } else this.points += (t.type === 'quick' ? 2 : 1) + (chain ? 1 : 0)
+    } else this.points += (['quick', 'elite'].includes(t.type) ? 2 : 1) + (chain ? 1 : 0)
     this.progress()
     return chain ? 'chain' : 'clear'
   }
@@ -198,9 +323,10 @@ export function play(
   tr,
   finish,
   tone,
-  { training = false, practice = false, trained = () => {} } = {},
+  { training = false, practice = false, pace = () => {}, trained = () => {} } = {},
 ) {
   const game = new Battle(training)
+  if (!training) game.startDraft()
   let paused = false,
     last = performance.now(),
     frame,
@@ -281,6 +407,33 @@ export function play(
                 ? '−' + (hp - game.health)
                 : '+' + (game.points - score)
     burst(key, feedback)
+    if (game.effect) {
+      const label = {
+        arc: tr('ARC', '连锁闪电'),
+        ice: tr('FREEZE', '时停'),
+        blood: tr('DRAIN', '汲取'),
+      }[game.effect]
+      burst(game.linkedKey || 'S', label)
+      if (!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+        const a = keys.indexOf(key),
+          b = keys.indexOf(game.linkedKey || 'S')
+        const ray = document.createElement('i')
+        ray.className = 'arcRay'
+        const point = (i) => [
+          (((i % 3) + 0.5) * arena.clientWidth) / 3,
+          ((Math.floor(i / 3) + 0.5) * arena.clientHeight) / 3,
+        ]
+        const [x, y] = point(a),
+          [u, v] = point(b)
+        ray.style.cssText = `left:${x}px;top:${y}px;width:${Math.hypot(x - u, y - v)}px;transform:rotate(${Math.atan2(v - y, u - x)}rad)`
+        arena.append(ray)
+        ray.onanimationend = () => ray.remove()
+        arena.animate?.(
+          [{ boxShadow: 'inset 0 0 92px ' + colors[game.core] }, { boxShadow: 'none' }],
+          390,
+        )
+      }
+    }
     tone(event === 'break' ? 180 : event === 'finish' ? 840 : 300 + (game.combo % 9) * 65)
     if (game.boss && game.health <= 50 && !enraged) {
       enraged = true
@@ -291,6 +444,14 @@ export function play(
   }
   function discharge() {
     if (!paused && !disposed && game.pulse()) {
+      if (!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
+        find('.scan').animate?.(
+          [
+            { backgroundColor: '#c7f6ffb0', transform: 'scale(.12)', borderRadius: '50%' },
+            { backgroundColor: 'transparent', transform: 'scale(1.5)', borderRadius: '50%' },
+          ],
+          380,
+        )
       announce(tr('PULSE', '脉冲爆发'))
       tone(85)
       draw()
@@ -314,19 +475,23 @@ export function play(
     else hit(key, true)
   }
   function upgrade(id) {
+    const evolves = game.links(id)
     if (!game.choose(id)) return
     tone(755)
     draw()
     announce(
-      game.boss
-        ? tr('BOSS · THE EYE', '首领 · 审判之眼')
-        : tr('WAVE ', '第 ') + (game.wave + 1) + tr('', ' 波'),
+      evolves
+        ? tr('EVOLVED', '核心进化')
+        : game.boss
+          ? tr('BOSS · THE EYE', '首领 · 审判之眼')
+          : tr('WAVE ', '第 ') + (game.wave + 1) + tr('', ' 波'),
     )
   }
   function renderLayer() {
     const next = paused ? 'pause' : game.lesson === 4 ? 'done' : game.offer.length ? 'offer' : ''
-    if (overlay === next) return
-    overlay = next
+    const identity = next + '/' + game.offer.join(',')
+    if (overlay === identity) return
+    overlay = identity
     layer.hidden = !next
     layer.innerHTML = ''
     if (next === 'pause') {
@@ -348,21 +513,36 @@ export function play(
         <button class="btn live">${practice ? tr('Start practice run', '开始模拟战') : tr('Start battle', '开始战斗')}</button>`
       find('.live').onclick = () => {
         game.lesson = 0
+        game.startDraft()
         trained()
         game.wait = 200
         draw()
-        announce(tr('WAVE 1', '第 1 波'))
       }
     } else if (next === 'offer') {
       tone(905)
-      layer.innerHTML = `<h3>${tr('Choose an upgrade', '选择强化')} · ${game.wave + 1}/3</h3>
+      const opening = !game.core
+      const evoText = {
+        arc: tr('Arc every 2 hits', '每两击弹射'),
+        ice: tr('2 s freeze · +10 damage', '时停 2 秒 · 伤害 +10'),
+        blood: tr('Drain every 3 hits', '每三击汲取'),
+      }
+      layer.innerHTML = `<div class="draftHead"><h3>${opening ? tr('Choose a core', '选择战斗核心') : tr('Upgrade', '强化') + ' · ' + (game.wave + 1) + '/3'}</h3>${!opening && game.rerolls ? '<button id="reroll">⟳ ' + tr('Reroll', '重抽') + ' ×1</button>' : ''}</div>
       <div class="draft">${game.offer
         .map((id) => {
           const [mark, a, b, c, d] = cards[id]
-          return `<button data-card="${id}"><b>${mark}</b><strong>${tr(a, b)}</strong><span>${tr(c, d)}</span></button>`
+          return `<button data-card="${id}" style="--hue:${colors[id] || (game.links(id) ? colors[game.core] : '#c6f646')}"><b>${mark}</b><strong>${tr(a, b)}</strong><span>${tr(c, d)}</span>${game.links(id) ? '<em>✦ ' + tr('Evolve', '进化') + ' · ' + evoText[game.core] + '</em>' : ''}</button>`
         })
         .join('')}</div>`
-      layer.querySelectorAll('button').forEach((b) => (b.onclick = () => upgrade(b.dataset.card)))
+      if (find('#reroll'))
+        find('#reroll').onclick = () => {
+          if (game.reroll()) {
+            tone(540)
+            draw()
+          }
+        }
+      layer
+        .querySelectorAll('[data-card]')
+        .forEach((b) => (b.onclick = () => upgrade(b.dataset.card)))
     }
   }
   function draw() {
@@ -383,11 +563,14 @@ export function play(
       max,
       energy,
       paused,
-      game.offer.length,
+      game.offer.join(),
+      game.core,
+      game.freeze > 0,
       game.targets.size,
     ].join('/')
     if (summary !== previous) {
       previous = summary
+      pace(paused, boss)
       const before = thresholds[wave - 1] || 0
       find('#phase').textContent = lesson
         ? tr('TRAINING', '训练')
@@ -448,6 +631,15 @@ export function play(
           'Combat is frozen. Pick one upgrade for the rest of this run.',
           '战斗计时已暂停。选择一种强化，持续至本局结束。',
         )
+      if (game.offer.length && !game.core)
+        find('#guide').textContent = tr(
+          'Pick your core. A matching upgrade evolves it.',
+          '选择流派。拿到标有「进化」的强化时，核心会升级。',
+        )
+      if (game.freeze > 0 && !game.offer.length)
+        find('#guide').textContent = tr('Time locked · attack now!', '时间冻结 · 趁现在攻击！')
+      arena.classList.toggle('frozen', game.freeze > 0)
+      arena.style.setProperty('--core', colors[game.core] || 'var(--acid)')
       pulse.textContent =
         tr('Pulse', '脉冲') + ' ' + energy + '%' + (energy === 100 ? tr(' [Space]', ' [空格]') : '')
       pulse.disabled = !!(
@@ -457,12 +649,16 @@ export function play(
         energy < 100 ||
         (!boss && !game.targets.size)
       )
-      find('#build').innerHTML = [...game.perks]
-        .map((id) => {
-          const [m, a, b] = cards[id]
-          return `<span>${m} ${tr(a, b)}${id === 'second' && game.saved ? ' ×' : ''}</span>`
-        })
-        .join('')
+      find('#build').innerHTML =
+        (game.core
+          ? `<strong style="color:${colors[game.core]}">${cards[game.core][0]} ${tr(...cards[game.core].slice(1))}${game.evolved ? tr(' ✦ MAX', ' ✦ 已进化') : ''}</strong>`
+          : '') +
+        [...game.perks]
+          .map((id) => {
+            const [m, a, b] = cards[id]
+            return `<span>${m} ${tr(a, b)}${id === 'second' && game.saved ? ' ×' : ''}</span>`
+          })
+          .join('')
       arena.classList.toggle('fury', boss && health <= 50)
       arena.classList.toggle('final', boss)
       renderLayer()

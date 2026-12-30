@@ -1233,3 +1233,239 @@ body[data-view='combat'] .bar {
     transform: none;
   }
 }
+
+/* Orientation and ordered-symbol challenges */
+.dial {
+  position: relative;
+  margin: 5px auto;
+  width: min(50vw, 176px);
+  border-radius: 50%;
+  padding: 7px;
+  border: 2px solid var(--hot);
+  background: #11131c;
+}
+.dial:before {
+  content: '';
+  position: absolute;
+  top: -6px;
+  left: calc(50% - 7px);
+  border: 7px solid transparent;
+  border-top: 12px solid var(--hot);
+  z-index: 1;
+}
+#arrow {
+  display: block;
+  width: 100%;
+  border-radius: 50%;
+  transition: transform 0.14s;
+}
+.pattern {
+  display: flex;
+  gap: 7px;
+  justify-content: center;
+}
+.pattern img {
+  width: 54px;
+  border-radius: 4px;
+  box-shadow: 0 2px 0 var(--acid);
+}
+.grid.sequence {
+  max-width: 265px;
+}
+.grid.sequence button[aria-pressed='true']:after {
+  content: attr(data-order);
+}
+#panel .draftHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: min(95%, 810px);
+}
+.draftHead h3 {
+  margin: 0;
+}
+#reroll {
+  font-size: 14px;
+  border: 1px solid #a2a5b5;
+  border-radius: 4px;
+  background: #191829;
+  padding: 7px 12px;
+}
+#reroll:hover {
+  color: var(--acid);
+  border-color: var(--acid);
+}
+.draft button {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  border: 1px solid color-mix(in srgb, var(--hue) 55%, #26263a);
+  border-top: 3px solid var(--hue);
+  border-radius: 6px;
+  background:
+    radial-gradient(
+      ellipse at 12% -30%,
+      color-mix(in srgb, var(--hue) 27%, transparent),
+      transparent 77%
+    ),
+    #10111b;
+  transition:
+    transform 0.16s,
+    box-shadow 0.16s;
+  animation: deal 0.23s ease-out both;
+}
+.draft button:nth-child(2) {
+  animation-delay: 0.04s;
+}
+.draft button:nth-child(3) {
+  animation-delay: 0.08s;
+}
+.draft button:before {
+  content: '';
+  position: absolute;
+  right: -24px;
+  top: -34px;
+  width: 126px;
+  height: 126px;
+  border: 1px dashed var(--hue);
+  outline: 12px double var(--hue);
+  border-radius: 50%;
+  opacity: 0.1;
+  z-index: -1;
+}
+.draft button:hover,
+.draft button:focus-visible {
+  border-color: var(--hue);
+  box-shadow: inset 0 0 32px color-mix(in srgb, var(--hue) 16%, transparent);
+  translate: 0 -3px;
+}
+.draft b {
+  color: var(--hue);
+  font-size: 44px;
+  text-shadow: 0 0 24px var(--hue);
+  line-height: 1.12;
+}
+.draft span {
+  color: #e2e2ed;
+  line-height: 1.5;
+}
+.draft em {
+  color: var(--hue);
+  font-style: normal;
+  font-size: 12px;
+  font-weight: bold;
+}
+.arena .target.normal {
+  --tint: var(--core);
+}
+.overlay {
+  background: linear-gradient(170deg, #0d0f18eb, #090812dc);
+  justify-content: safe center;
+}
+.frozen .scan {
+  box-shadow: inset 0 0 80px #9dfbff80;
+  border: 3px solid #d3edff;
+  background-color: #6b88f942;
+}
+.frozen .backdrop {
+  filter: hue-rotate(237deg) saturate(0.85);
+  animation-play-state: paused;
+}
+.arcRay {
+  height: 4px;
+  pointer-events: none;
+  position: absolute;
+  background: white;
+  transform-origin: left center;
+  box-shadow: 0 0 12px 5px var(--core);
+  z-index: 3;
+  animation: ray 0.25s ease-out forwards;
+}
+@keyframes ray {
+  to {
+    opacity: 0;
+    scale: 1 0;
+  }
+}
+@keyframes deal {
+  from {
+    opacity: 0;
+    transform: translateY(16px) rotate(-3deg);
+  }
+}
+@media (max-width: 675px) {
+  .draft button {
+    grid-template-columns: 37px 1fr;
+    padding: 8px 9px;
+    gap: 2px 8px;
+  }
+  .draft b {
+    font-size: 30px;
+  }
+  .draft em {
+    grid-column: 2;
+    font-size: 11px;
+  }
+  .draft span {
+    line-height: 1.36;
+  }
+  #reroll {
+    padding: 6px 10px;
+    font-size: 12px;
+  }
+  .bar.status {
+    font-size: 11px;
+    gap: 5px;
+    flex-wrap: wrap;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .draft button,
+  .arcRay {
+    animation: none;
+  }
+  #arrow {
+    transition: none;
+  }
+}
+
+#music {
+  font-size: 19px;
+}
+#song,
+#volume {
+  width: 100%;
+  max-width: 100%;
+  accent-color: var(--hot);
+}
+#song {
+  font-size: 13px;
+}
+#audioInfo {
+  color: var(--hot);
+  font-size: 14px;
+}
+@media (max-width: 540px) {
+  #home small {
+    display: none;
+  }
+  nav button {
+    padding: 0 7px;
+  }
+  #home {
+    white-space: nowrap;
+  }
+}
+@media (max-width: 355px) {
+  #home {
+    font-size: 11px;
+    letter-spacing: 0;
+  }
+  #home img {
+    width: 23px;
+  }
+  nav button {
+    padding: 0 5px;
+  }
+}
