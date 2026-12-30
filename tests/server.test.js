@@ -123,14 +123,63 @@ test('Cloudflare sandbox is loopback only and testing responses cannot start liv
   assert.equal(await verify(conf, 'dummy', mock), false)
 })
 
-test('three missed visual checks close the server session and cannot be refreshed away', async (t) => {
+test('last life still offers an objection, rejected proof cannot be reused', async (t) => {
   const { post } = await fixture(t)
   const { id } = await post('start', { token: 'test' })
+  let failed
   for (let i = 0; i < 3; i++) {
     const task = await post('puzzle', { id })
-    assert.equal(task.mistakes, i)
-    const result = await post('answer', { id, nonce: task.nonce, answer: 'no' })
-    assert.equal(result.denied, i === 2)
+    assert.equal(task.lives, 3 - i)
+    failed = await post('answer', { id, nonce: task.nonce, answer: 'wrong' })
+    assert.equal(failed.lives, 2 - i)
+    assert.ok(failed.evidence.nonce)
+    assert.equal(failed.evidence.answer, undefined)
+    assert.deepEqual(await post('puzzle', { id, recover: true }), failed)
   }
-  assert.deepEqual(await post('puzzle', { id }), { denied: true, mistakes: 3 })
+  assert.deepEqual(await post('puzzle', { id }), failed)
+  const input = { id, nonce: failed.evidence.nonce, answer: 'wrong', appeal: true }
+  const rejected = await post('answer', input)
+  assert.equal(rejected.denied, true)
+  assert.equal(rejected.mistakes, 3)
+  await post('answer', input, 409)
+  assert.equal((await post('puzzle', { id })).denied, true)
+})
+test('successive appeals restore just one life and advance exactly one check', async (t) => {
+  const { post, advance } = await fixture(t)
+  const { id } = await post('start', { token: 'test' })
+  for (let i = 0; i < 2; i++) {
+    const { nonce } = await post('puzzle', { id })
+    await post('answer', { id, nonce, answer: 'wrong' })
+  }
+  for (let step = 0; step < 4; step++) {
+    const { nonce } = await post('puzzle', { id })
+    const failed = await post('answer', { id, nonce, answer: 'bad' })
+    assert.equal(failed.lives, 0)
+    advance(180000)
+    const evidence = (await post('puzzle', { id, recover: true })).evidence
+    assert.notEqual(evidence.nonce, failed.evidence.nonce)
+    const proof = { id, nonce: evidence.nonce, answer: 'ABCDE' }
+    await post('answer', proof, 409)
+    const result = await post('answer', { ...proof, appeal: true })
+    assert.equal(result.step, step + 1)
+    assert.equal(result.appeals, step + 1)
+    assert.equal(result.lives, 1)
+    if (step === 3) assert.match(result.receipt, /^[0-9A-F]{6}$/)
+    else await post('answer', { ...proof, appeal: true }, 409)
+  }
+})
+test('retry forfeits a pending objection and wrong proof does not cost another life', async (t) => {
+  const { post } = await fixture(t)
+  const { id } = await post('start', { token: 'test' })
+  async function fail() {
+    const { nonce } = await post('puzzle', { id })
+    return (await post('answer', { id, nonce, answer: 'wrong' })).evidence.nonce
+  }
+  const first = await fail(),
+    second = await fail()
+  await post('answer', { id, nonce: first, appeal: true, answer: 'ABCDE' }, 409)
+  const rejected = await post('answer', { id, nonce: second, appeal: true, answer: 'wrong' })
+  assert.equal(rejected.rejected, true)
+  assert.equal(rejected.lives, 1)
+  assert.equal((await post('puzzle', { id })).lives, 1)
 })

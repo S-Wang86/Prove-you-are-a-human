@@ -30,7 +30,7 @@ test('combat resolves shields, quick finish, timeout and frozen results', () => 
   assert.equal(g.points, 3)
   for (let i = 0; i < 20; i++) g.tick(5000)
   assert.equal(g.result, 'denied')
-  assert.equal(g.misses, 5)
+  assert.equal(g.misses, 3)
   g.hit('A')
   assert.equal(g.points, 3)
 })
@@ -78,21 +78,56 @@ test('playable UI branches and replay, with synthetic API fixtures', async (t) =
     this.open = true
   }
   let step = 0,
+    lives = 3,
+    mistakes = 0,
+    appeals = 0,
     offline = false
   globalThis.fetch = async (url, opts) => {
     if (offline) throw Error()
     if (url === '/api/config') return Response.json({ mode: 'local' })
     if (url === '/api/start') {
       step = 0
+      lives = 3
+      mistakes = 0
+      appeals = 0
       return Response.json({ id: 'fixture' })
     }
     if (url === '/api/puzzle')
-      return Response.json({ step, images: Array([1, 9, 1, 12][step]).fill(''), nonce: 'fixture' })
+      return Response.json({
+        step,
+        lives,
+        mistakes,
+        appeals,
+        images: Array([1, 9, 1, 12][step]).fill(''),
+        nonce: 'fixture',
+      })
     assert.equal(url, '/api/answer')
-    const input = JSON.parse(opts.body).answer
-    if (input === 'WRONG') return Response.json({ passed: false })
+    const { answer, appeal, nonce } = JSON.parse(opts.body)
+    if (appeal) {
+      assert.equal(nonce, 'proof')
+      appeals++
+      lives++
+    } else if (answer === 'WRONG') {
+      mistakes++
+      lives--
+      return Response.json({
+        step,
+        passed: false,
+        lives,
+        mistakes,
+        appeals,
+        evidence: { nonce: 'proof', images: [''] },
+      })
+    }
     step++
-    return Response.json(step < 4 ? { passed: true } : { passed: true, receipt: '123ABC' })
+    return Response.json({
+      step,
+      passed: true,
+      lives,
+      mistakes,
+      appeals,
+      receipt: step === 4 ? '123ABC' : undefined,
+    })
   }
   let raf,
     clock = performance.now()
@@ -188,8 +223,21 @@ test('playable UI branches and replay, with synthetic API fixtures', async (t) =
   await flush()
   enter('WRONG')
   await flush()
-  click('#quit')
-  ending('Access Denied')
+  assert.match($('#status').textContent, /2\/3/)
+  click('#object')
+  click('#back')
+  click('#lang')
+  assert.match($('#status').textContent, /2\/3/)
+  click('#lang')
+  click('#object')
+  enter('TEST')
+  await flush()
+  click('#continue')
+  await flush()
+  assert.ok($('.grid'))
+  assert.match($('#status').textContent, /3\/3/)
+  click('#home')
+  click('#confirmHome')
   await start()
   complete()
   ending('Perfect Machine')
@@ -214,10 +262,17 @@ test('playable UI branches and replay, with synthetic API fixtures', async (t) =
   click('#back')
   assert.equal($('#retry'), null)
   click('#object')
-  click('#proof')
+  pick('#123ABC')
   click('#continue')
   assert.ok($('#box2'))
+  assert.match($('#status').textContent, /1\/3/)
   click('#submit')
+  click('#object')
+  pick('#123ABC')
+  click('#continue')
+  assert.ok($('#block0'))
+  click('#submit')
+  click('#quit')
   ending('Access Denied')
   await start()
   click('#fight')
@@ -290,7 +345,7 @@ test('core drafts, exclusive evolutions, one reroll and timed freezes', () => {
     assert.equal(g.offer.length, 3)
     assert.ok(g.choose(core))
     assert.equal(g.wave, 0)
-    assert.equal(g.lives, core === 'blood' ? 3 : 5)
+    assert.equal(g.lives, core === 'blood' ? 2 : 3)
     g.draft()
     const previous = g.offer.slice()
     assert.ok(g.reroll())
@@ -308,6 +363,19 @@ test('core drafts, exclusive evolutions, one reroll and timed freezes', () => {
       assert.equal(g.targets.get('S').left, 1000)
       assert.equal(g.freeze, 500)
     } else if (core === 'arc') assert.equal(g.targets.size, 0)
-    else assert.equal(g.lives, 4)
+    else assert.equal(g.lives, 3)
   }
+})
+
+test('combat inherits health and cannot trade its last life or heal beyond three', () => {
+  const g = new Battle(false, 1)
+  g.startDraft()
+  assert.ok(g.choose('blood'))
+  assert.equal(g.lives, 1)
+  g.offer = ['armor']
+  g.choose('armor')
+  assert.equal(g.lives, 3)
+  const injured = new Battle(true, 2)
+  injured.tick(120000)
+  assert.equal(injured.lives, 2)
 })
