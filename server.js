@@ -11,6 +11,7 @@ const mime = {
   '.js': 'text/javascript',
   '.html': 'text/html',
   '.css': 'text/css',
+  '.mp3': 'audio/mpeg',
   '.png': 'image/png',
   '.woff2': 'font/woff2',
   '.svg': 'image/svg+xml',
@@ -37,7 +38,7 @@ export function app(config, { now = Date.now, generate = puzzle, check = verify 
     res.setHeader('Cache-Control', 'no-store')
     if (!path.startsWith('/api/')) {
       const file = path === '/' ? '/index.html' : path
-      if (!publicFiles.includes(file) && !/^\/assets\/[\w.-]+\.(woff2|png|svg)$/.test(file))
+      if (!publicFiles.includes(file) && !/^\/assets\/[\w.-]+\.(woff2|png|svg|mp3)$/.test(file))
         return json({}, 404)
       const bytes = await readFile(new URL('.' + file, import.meta.url)).catch(() => null)
       if (!bytes) return json({}, 404)

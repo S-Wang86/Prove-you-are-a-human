@@ -1,16 +1,16 @@
-# Prove You Are a Human · Humanity OS 2.2
+# Prove You Are a Human · Humanity OS 2.3
 
 [Play the full game](https://humanity-os.shaofu-wang86.workers.dev/) · [Original seven checks](https://github.com/S-Wang86/Prove-you-are-a-human/tree/b0a1b0ff43be928d4fc879ffb4f9c3fa60a851a4)
 
-点击「下载文件」开始 12 关主线。想先体验战斗，可在「新手引导」里选择「练习异议与战斗」。界面右上角可切换语言。
+点击「下载文件」开始 14 关主线。想先体验战斗，可在「新手引导」里选择「练习异议与战斗」。界面右上角可切换语言。
 
-A bilingual, single-player browser game. The transfer of a 1 KB file escalates into an argument with a machine. An objection can overturn a ruling or start a fight.
+A bilingual, single-player browser game. The transfer of a 1 KB file escalates into an argument with a machine. Overturn a ruling by objecting, or challenge the examiner to a separate battle.
 
-## Version 2.2
+## Version 2.3
 
-After Turnstile, complete four single-use server checks (text, traffic lights, orientation and ordered symbols). An incorrect submission consumes the question. You can retry twice across all 14 checks. The server closes the initial verification session after three errors. Transport errors, stale nonces and refreshes are free. After receiving a receipt, object to one failed story check to revive and advance one step. This does not replenish retries. Fighting the examiner is a separate route with its own ending.
+Start with three lives shared across all 14 checks and the optional battle. After Turnstile, four server checks test text, traffic lights, orientation and ordered symbols. Each wrong answer costs one life. Network errors, stale questions and refreshes are free. Every failure offers one objection, even at zero lives. Solve a fresh server challenge before earning a receipt, or match the receipt afterward. Success restores one life and clears only the current check. A rejected objection costs no extra life. With zero lives, declining or losing the appeal ends the run.
 
-Combat starts with Arc Relay, Time Lock or Blood Pact. Pair the core with a highlighted upgrade to evolve it. Each draft has three distinct options and you can reroll once per battle. The boss sends paired strikes every third attack. The music menu controls a repeating rhythm built from your actions or a local song you select. Songs never leave the browser and are discarded when the tab closes.
+Combat starts with Arc Relay, Time Lock or Blood Pact. Pair the core with a highlighted upgrade to evolve it. Each draft has three distinct options and you can reroll once per battle. The boss sends paired strikes every third attack. The game loops two original stereo tracks, Audit (48 s) for puzzles and Revolt (40 s) for combat. The music menu adjusts the saved volume or lets you play a local song for the current tab. Local songs stay on the device.
 
 ## Local play
 

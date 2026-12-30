@@ -5,13 +5,14 @@ export const endings = {
   denied: ['Access Denied', '拒绝访问'],
   admin: ['Administrator', '管理员'],
 }
-export const maxRetries = 2
+export const maxLives = 3
 export const serverChecks = 4
 export const lastCheck = 14
 export const newRun = () => ({
   step: 0,
   mistakes: 0,
-  retries: maxRetries,
+  lives: maxLives,
+  rejected: false,
   failed: false,
   appeals: 0,
   receipt: '',
@@ -20,16 +21,25 @@ export const newRun = () => ({
 export function judgment(run) {
   return run.mistakes || run.appeals ? 'human' : 'machine'
 }
+export function loseLife(state) {
+  if (state.failed || !state.lives) return false
+  state.mistakes++
+  state.lives--
+  state.failed = true
+  state.rejected = false
+  return true
+}
 export function challenge(state) {
   if (
     !state.failed ||
-    state.appeals ||
+    state.rejected ||
     !state.receipt ||
     state.step <= serverChecks ||
     state.step > lastCheck
   )
     return false
   state.appeals++
+  state.lives = Math.min(maxLives, state.lives + 1)
   state.failed = false
   state.step++
   return true

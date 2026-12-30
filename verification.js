@@ -1,5 +1,5 @@
 import { randomBytes, randomInt } from 'node:crypto'
-import { maxRetries, serverChecks } from './rules.js'
+import { maxLives, serverChecks } from './rules.js'
 import { Buffer } from 'node:buffer'
 export const alphabet = 'ACDEFGHJKMNPRTUVWXY234679'
 const ttl = 180_000
@@ -136,27 +136,45 @@ export function makePuzzle(step, captcha) {
 export function advance(s, path, body, t, generate) {
   const json = (data, status = 200) => ({ data, status })
   s.mistakes ??= 0
-  if (s.mistakes > maxRetries) return json({ denied: true, mistakes: s.mistakes })
-  if (s.receipt) return json({ receipt: s.receipt, step: s.step })
+  s.appeals ??= 0
+  s.lives ??= Math.max(0, maxLives - s.mistakes)
+  const state = () => ({ step: s.step, mistakes: s.mistakes, lives: s.lives, appeals: s.appeals })
+  const issueAppeal = () => {
+    const { images, answer } = generate(0)
+    s.evidence = { images, answer, nonce: uid(), until: t + ttl }
+  }
+  const pending = () => {
+    if (s.evidence.until <= t) issueAppeal()
+    const { images, nonce } = s.evidence
+    return json({ ...state(), passed: false, evidence: { images, nonce } })
+  }
+  if (s.receipt) return json({ ...state(), receipt: s.receipt })
   if (path === '/api/puzzle') {
+    // A lost response must not erase the player's last chance to object.
+    if (s.evidence && (body.recover || !s.lives)) return pending()
+    if (!s.lives) return json({ ...state(), denied: true })
+    delete s.evidence
     const { images, answer } = generate(s.step)
     s.task = { nonce: uid(), answer, until: t + ttl }
-    return json({ step: s.step, nonce: s.task.nonce, images, mistakes: s.mistakes })
+    return json({ ...state(), nonce: s.task.nonce, images })
   }
   if (path !== '/api/answer') return json({}, 404)
-  if (!s.task || s.task.until <= t || s.task.nonce !== body.nonce)
-    return json({ error: 'refresh' }, 409)
-  const { answer } = s.task
-  delete s.task
-  if (typeof body.answer !== 'string' || body.answer.trim().toUpperCase() !== answer) {
+  const isAppeal = body.appeal === true
+  const key = isAppeal ? 'evidence' : 'task'
+  const task = s[key]
+  if (!task || task.until <= t || task.nonce !== body.nonce) return json({ error: 'refresh' }, 409)
+  delete s[key]
+  if (typeof body.answer !== 'string' || body.answer.trim().toUpperCase() !== task.answer) {
+    if (isAppeal) return json({ ...state(), rejected: true, denied: !s.lives })
     s.mistakes++
-    return json({
-      passed: false,
-      step: s.step,
-      mistakes: s.mistakes,
-      denied: s.mistakes > maxRetries,
-    })
+    s.lives--
+    issueAppeal()
+    return pending()
+  }
+  if (isAppeal) {
+    s.lives = Math.min(maxLives, s.lives + 1)
+    s.appeals++
   }
   if (++s.step === serverChecks) s.receipt = randomBytes(3).toString('hex').toUpperCase()
-  return json({ passed: true, step: s.step, receipt: s.receipt })
+  return json({ ...state(), passed: true, receipt: s.receipt })
 }

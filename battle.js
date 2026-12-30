@@ -1,4 +1,4 @@
-import { shuffle } from './rules.js'
+import { maxLives, shuffle } from './rules.js'
 const keys = 'QWEASDZXC'
 const thresholds = [5, 12, 20]
 const cores = ['arc', 'ice', 'blood']
@@ -23,8 +23,8 @@ const cards = {
     '◈',
     'Blood pact',
     '血色契约',
-    'Trade 2 lives for +7 boss damage. Heal on every fifth combo hit.',
-    '献祭两颗心，首领伤害 +7。每五连击回复一颗心。',
+    'Pay 1 heart if you have a spare. Boss damage +7. Heal every 5 hits.',
+    '保留最后一颗心，最多献祭一颗。首领伤害 +7，每五连击回血。',
   ],
   echo: [
     '⟲',
@@ -56,13 +56,7 @@ const cards = {
     'Deal 6 extra damage per boss hit.',
     '每次命中首领额外造成 6 点伤害。',
   ],
-  armor: [
-    '✚',
-    'Restore',
-    '紧急修复',
-    'Gain 2 lives and repair 1 damage.',
-    '生命上限增加 2，立即恢复 1 点损失。',
-  ],
+  armor: ['✚', 'Restore', '紧急修复', 'Recover two hearts, up to three.', '恢复两颗心，上限三颗。'],
   pierce: [
     '⚡',
     'Piercing shot',
@@ -103,7 +97,7 @@ export class Battle {
   wave = 0
   points = 0
   misses = 0
-  max = 5
+  max = maxLives
   health = 100
   combo = 0
   best = 0
@@ -146,7 +140,8 @@ export class Battle {
     this.draft(this.offer)
     return true
   }
-  constructor(training = false) {
+  constructor(training = false, lives = maxLives) {
+    this.misses = maxLives - lives
     this.lesson = training ? 1 : 0
   }
   get boss() {
@@ -217,15 +212,14 @@ export class Battle {
     if (!this.offer.includes(id)) return false
     if (cores.includes(id)) {
       this.core = id
-      if (id === 'blood') this.misses += 2
+      if (id === 'blood') this.misses = Math.min(this.max - 1, this.misses + 1)
       this.offer = []
       this.wait = 220
       return true
     }
     this.perks.add(id)
     if (id === 'armor') {
-      this.max += 2
-      this.misses = Math.max(this.misses - 1, 0)
+      this.misses = Math.max(this.misses - 2, 0)
     }
     if (id === 'charge') this.energy = 100
     this.offer = []
@@ -323,9 +317,15 @@ export function play(
   tr,
   finish,
   tone,
-  { training = false, practice = false, pace = () => {}, trained = () => {} } = {},
+  {
+    training = false,
+    practice = false,
+    lives = maxLives,
+    pace = () => {},
+    trained = () => {},
+  } = {},
 ) {
-  const game = new Battle(training)
+  const game = new Battle(training, lives)
   if (!training) game.startDraft()
   let paused = false,
     last = performance.now(),
@@ -549,7 +549,7 @@ export function play(
     if (disposed) return
     if (game.result) {
       dispose()
-      finish(game.result, game.best)
+      finish(game.result, game.best, game.lives)
       return
     }
     const { lesson, boss, wave, combo, health, points, misses, max, energy } = game

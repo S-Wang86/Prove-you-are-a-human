@@ -1,7 +1,8 @@
 import { Soundboard } from './score.js'
 import {
   endings,
-  maxRetries,
+  maxLives,
+  loseLife,
   serverChecks,
   lastCheck,
   newRun,
@@ -68,7 +69,7 @@ function unlock() {
   if (!window.AudioContext) return
   try {
     audio ??= new window.AudioContext()
-    if (audio.state === 'suspended') audio.resume().catch(() => {})
+    if (audio.state !== 'running') audio.resume().catch(() => {})
     if (!board) {
       board = new Soundboard(audio)
       syncBoard()
@@ -86,7 +87,10 @@ function syncBoard() {
     volume: bgVolume,
   })
 }
-document.addEventListener('visibilitychange', syncBoard)
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && sound && audio) unlock()
+  syncBoard()
+})
 document.addEventListener(
   'click',
   () => {
@@ -95,7 +99,6 @@ document.addEventListener(
   { capture: true },
 )
 function tone(hz = 520) {
-  if (sound) board?.remember(hz)
   if (!sound || !window.AudioContext) return
   try {
     audio ??= new AudioContext()
@@ -205,8 +208,8 @@ function dialog(html) {
 function guide() {
   dialog(`<h2>${tr('How to play', '新手引导')}</h2>
     <div class="instructions">
-    <div><b>01</b><p>${tr('Get a receipt after four visual checks. You have two retries for the entire run. Network errors are free.', '点击下载，完成四道图形验证取得回执。整局共两次重试，网络异常不扣次数。')}</p></div>
-    <div><b>02</b><p>${tr('After a failed check, use 異議！ once to revive and pass that check. Fight the examiner separately to challenge the verdict.', '取得回执后，答错时可以用一次「異議！」复活并通过该关。也可单独挑战审核员。')}</p></div>
+    <div><b>01</b><p>${tr('You share 3 lives across 14 checks and combat. A wrong answer costs 1 life. Connection errors are free.', '14 关和正式战斗共用 3 条命。每次答错扣 1 条命，网络异常不扣命。')}</p></div>
+    <div><b>02</b><p>${tr('After each failure, even at zero lives, you can object. Solve a new code or present the matching receipt to recover 1 life and clear only this check.', '每次失败后都可以提出「異議！」，包括最后一条命。输入新验证码或选对回执，恢复 1 条命并通过本关。')}</p></div>
     <div><b>03</b><p>${tr('Choose a core, then a matching upgrade to evolve it. Fire a charged pulse with Space or the Pulse button.', '战斗先选核心，再选匹配的强化使它进化。每场可重抽一次。蓄满能量时点脉冲或按空格。')}</p></div>
     </div>
     ${screen === 'home' ? btn('drill', tr('Practice objection & combat', '练习异议与战斗')) : ''}`)
@@ -222,9 +225,9 @@ on('home', () => {
   if (screen === 'home') return
   dialog(
     `<h3>${tr('Cancel this transfer?', '取消本次传输？')}</h3><p>${tr('Only unlocked endings will be kept.', '仅保留已解锁的结局。')}</p>` +
-      btn('quit', tr('Start over', '重新开始')),
+      btn('confirmHome', tr('Start over', '重新开始')),
   )
-  on('quit', home)
+  on('confirmHome', home)
 })
 on('archive', () => {
   const hints = [
@@ -256,12 +259,12 @@ on('sound', () => {
 on('music', () => {
   unlock()
   dialog(`<h2>${tr('Music', '音乐')}</h2>
- <p>${tr('Your actions build a repeating rhythm. Select a local track to play it instead. Audio stays on this device.', '操作音会叠成循环节奏。也可选择本地歌曲作为背景音乐，文件仅在本机播放。')}</p>
+ <p>${tr('Audit plays during verification. Revolt takes over in combat. You can also choose a local song for this tab.', '解谜时循环播放《Audit》，战斗切换为《Revolt》。也可以选择本地歌曲，仅在当前标签页生效。')}</p>
  <label>${tr('Background volume', '背景音量')} <output id="percent"></output>
  <input id="volume" type="range" min="0" max="100" value="${Math.round(bgVolume * 100)}"></label>
  <input id="song" type="file" accept="audio/*">
  <div id="audioInfo" role="status"></div>
- ${btn('resetMusic', tr('Use game rhythm', '恢复游戏节奏'), 'alt')}`)
+ ${btn('resetMusic', tr('Restore soundtrack', '恢复游戏配乐'), 'alt')}`)
   const status = $('#audioInfo')
   function updateMusic() {
     $('#percent').textContent = Math.round(bgVolume * 100) + '%'
@@ -269,7 +272,13 @@ on('music', () => {
       ? tr('Muted. Use the speaker button to enable audio.', '已静音。点击扬声器开启声音。')
       : board?.track
         ? tr('Local track · loop', '本地歌曲 · 循环播放')
-        : tr('Interactive rhythm', '互动节奏')
+        : board?.error
+          ? tr('Soundtrack unavailable. Try restoring it.', '配乐加载失败，请点恢复游戏配乐。')
+          : screen === 'combat'
+            ? 'Revolt · 0:40'
+            : screen === 'home'
+              ? tr('Music starts when you play.', '开始游戏后播放。')
+              : 'Audit · 0:48'
     syncBoard()
   }
   $('#volume').oninput = (e) => {
@@ -438,52 +447,60 @@ async function start(token) {
     if (id === lifetime) serviceError(connect)
   }
 }
-async function getPuzzle() {
+function syncChecks(data) {
+  run.lives = data.lives ?? run.lives
+  run.mistakes = data.mistakes ?? run.mistakes
+  run.appeals = data.appeals ?? run.appeals
+  run.step = data.step + 1
+  run.evidence = data.evidence
+  run.rejected = !!data.rejected
+  run.failed = !!data.evidence || run.rejected
+}
+function recoverCheck(error) {
+  serviceError(error.status === 410 ? connect : () => getPuzzle(true))
+}
+async function getPuzzle(recover = false) {
   const id = pending()
   try {
-    const data = await api('puzzle', { id: run.id })
+    const data = await api('puzzle', { id: run.id, recover: recover === true })
     if (id !== lifetime) return
+    syncChecks(data)
+    if (data.denied) return end('denied')
     if (data.receipt) return verified(data.receipt)
-    if (data.denied) {
-      run.mistakes = data.mistakes ?? maxRetries + 1
-      return end('denied')
-    }
-    if (data.mistakes > run.mistakes) {
-      run.mistakes = data.mistakes
-      return fail(false)
-    }
+    if (run.failed) return fail(false)
     task = data
-    run.step = task.step + 1
     puzzleUI()
   } catch (e) {
-    if (id === lifetime) serviceError(e.status === 410 ? connect : getPuzzle)
+    if (id === lifetime) recoverCheck(e)
   }
 }
-async function submitPuzzle(value) {
+async function submitPuzzle(value, appeal = false) {
+  const nonce = appeal ? run.evidence.nonce : task.nonce
   const id = pending()
   try {
-    const data = await api('answer', { id: run.id, nonce: task.nonce, answer: value })
+    const data = await api('answer', { id: run.id, nonce, answer: value, appeal })
     if (id !== lifetime) return
-    if (data.receipt) return verified(data.receipt)
-    if (data.denied) {
-      run.mistakes = data.mistakes
-      return end('denied')
+    syncChecks(data)
+    if (data.denied) return end('denied')
+    if (run.failed) {
+      tone(132)
+      return fail(false)
     }
-    if (data.passed) {
-      tone(340 + run.step * 105)
-      return getPuzzle()
-    }
-    fail()
+    if (data.receipt) return verified(data.receipt, appeal)
+    tone(340 + run.step * 105)
+    if (appeal) return result()
+    getPuzzle()
   } catch (e) {
-    if (id === lifetime) serviceError(e.status === 410 ? connect : getPuzzle)
+    if (id === lifetime) recoverCheck(e)
   }
 }
-function verified(receipt) {
+function verified(receipt, appealed = false) {
   if (!/^[0-9A-F]{6}$/.test(receipt)) return serviceError(connect)
   task = null
   run.receipt = receipt
   run.step = serverChecks + 1
   tone(840)
+  if (appealed) return result()
   intro()
 }
 function intro() {
@@ -501,7 +518,8 @@ function intro() {
   on('fight', briefing)
 }
 const fightButton = () => btn('fight', tr('Fight the examiner', '挑战审核员'), 'danger')
-const budget = () => tr('Retries left ', '剩余重试 ') + run.retries + '/' + maxRetries
+const budget = () =>
+  '♥'.repeat(run.lives) + '♡'.repeat(maxLives - run.lives) + ' ' + run.lives + '/' + maxLives
 const objection = () =>
   btn(
     'object',
@@ -671,35 +689,35 @@ function inspect() {
 }
 function fail(count = true) {
   if (count) {
-    run.mistakes++
+    if (!loseLife(run)) return
     tone(132)
   }
-  run.failed = true
-  const canRevive = run.receipt && !run.appeals
-  if (!run.retries && !canRevive) return end('denied')
+  const canObject = !run.rejected
+  const retry = run.lives
+    ? btn('retry', canObject ? tr('No, retry', '否，重试本关') : tr('Retry', '重试本关'), 'alt')
+    : ''
+  const quit = run.lives
+    ? `<button class="text" id="quit">${tr('Accept fate', '接受裁决')}</button>`
+    : btn('quit', tr('No, accept verdict', '否，接受裁决'), 'alt')
   show(
     'failed',
-    tr('Review notice', '审核通知'),
+    tr('Check failed', '验证失败') + ' / ' + String(run.step).padStart(2, '0'),
     `<div class="pad">
-  <h2>${tr('BOT DETECTED', '发现机器人')}</h2>
-  <p>${tr('You made a mistake. No real human would ever do that.', '你犯了错。真正的人类从不犯错。')}</p>
-  <div class="notice">${hint()}</div>
-  <div class="row">${run.retries ? btn('retry', tr('Retry', '重试') + ' · ' + run.retries + '/' + maxRetries) : ''}${canRevive ? objection() : ''}</div>
-  ${canRevive ? '<small>' + tr('One use · revive and pass this check.', '仅限一次 · 复活并通过本关。') + '</small>' : ''}
-  ${run.receipt && run.retries ? fightButton() : ''}
-  <button class="text" id="quit">${tr('Accept fate', '接受裁决')}</button></div>`,
-    tr('Review failed', '审核失败'),
+    <h2>${canObject ? tr('Raise an objection?', '是否提出「異議！」？') : tr('Objection overruled.', '異議駁回。')}</h2>
+    <p>${canObject ? tr('You lost 1 life. Win the appeal to get it back and clear this check.', '本关扣除 1 条命。异议成立可恢复这条命并通过本关。') : tr('Evidence did not match. No extra life lost.', '证物不符，未额外扣命。')}</p>
+    <div class="notice">${run.lives ? hint() : tr('Last chance. Declining ends this run.', '最后机会。放弃异议将结束本局。')}</div>
+    <div class="row">${canObject ? objection() : ''}${retry || quit}</div>${retry ? quit : ''}</div>`,
+    budget(),
     'ERR / 403',
     'war',
   )
-  if (run.retries)
+  if (run.lives)
     on('retry', () => {
-      run.retries--
       run.failed = false
+      run.rejected = false
       run.receipt ? level() : getPuzzle()
     })
-  if (canRevive) on('object', object)
-  if ($('#fight')) on('fight', briefing)
+  if (canObject) on('object', object)
   on('quit', () => end('denied'))
 }
 function hint() {
@@ -722,26 +740,46 @@ function hint() {
   ][run.step]
 }
 function appeal() {
+  const receipt = run.receipt
+  let options
+  if (receipt) {
+    const decoy = (i) =>
+      receipt.slice(0, i) +
+      ((parseInt(receipt[i], 16) + 1) % 16).toString(16).toUpperCase() +
+      receipt.slice(i + 1)
+    options = shuffle([receipt, decoy(2), decoy(4)])
+  }
+  const evidence = receipt
+    ? `<p>${tr('The examiner disputes your identity. Present the matching receipt.', '審查官質疑你的身分。請選出相符的回執。')}</p>
+    <div class="notice hot">human.txt · #${receipt}</div>
+    <div class="stack">${options.map((code, i) => btn('proof' + i, '#' + code, 'alt')).join('')}</div>`
+    : `<p>${tr('No receipt on file. Enter the five characters to submit new evidence.', '尚未取得回執。輸入下方五個字元，提交新證物。')}</p>
+    <div class="center"><img class="captcha" alt="CAPTCHA" src="${run.evidence.images[0]}"></div>${textBox(5)}${btn('submit', tr('Submit evidence', '提交證物'))}`
   show(
     'appeal',
     tr('Court of appeal', '異議審理'),
     `<div class="court"><div class="courtArt"><strong lang="zh-Hant">異議！</strong></div><div class="pad">
-    <p>${tr('EXAMINER / Our records show you were never verified.', '審查官　「紀錄顯示，你從未通過驗證。」')}</p>
-    <div class="notice">✓ ${tr('Evidence · Human confirmed', '證物 · 人類身分已確認')} · #${run.receipt}</div>
-    ${btn('proof', tr('Present receipt', '出示回執'))}
-
-    <button class="text" id="back">${tr('Return to the check', '返回審查')}</button></div></div>`,
-    tr('Decision pending', '等待裁決'),
-    '#' + run.receipt,
+    ${evidence}
+    <button class="text" id="back">${tr('Back to decision', '返回選擇')}</button></div></div>`,
+    budget(),
+    tr('One attempt', '僅限一次'),
     'anger',
   )
-  $('#proof').textContent += tr(' · revive once', ' · 復活一次')
-  on('proof', () => {
-    if (challenge(run)) {
-      tone(770)
-      result()
-    }
-  })
+  if (receipt)
+    options.forEach((code, i) =>
+      on('proof' + i, () => {
+        if (code !== receipt) {
+          run.rejected = true
+          tone(132)
+          return run.lives ? fail(false) : end('denied')
+        }
+        if (challenge(run)) {
+          tone(770)
+          result()
+        }
+      }),
+    )
+  else input((value) => submitPuzzle(value, true))
   on('back', () => fail(false))
 }
 function result() {
@@ -749,12 +787,14 @@ function result() {
     'answer',
     tr('Appeal upheld', '異議裁決'),
     `<div class="pad"><h2>${tr('Objection sustained.', '異議成立！')}</h2>
-    <p>${tr('Revived. This check is cleared. Your remaining retries are unchanged.', '復活成功，本關通過。剩餘重試次數不變。')}</p>
+    <p>${tr('1 life restored. This check is cleared.', '恢復 1 條命，本關通過。')}</p>
     ${btn('continue', tr('Proceed', '继续'))}</div>`,
-    tr('Receipt accepted', '回執有效'),
-    '#' + run.receipt,
+    budget(),
+    '+1 ♥',
   )
-  on('continue', level)
+  on('continue', () =>
+    run.step <= serverChecks ? getPuzzle() : run.step === serverChecks + 1 ? intro() : level(),
+  )
 }
 function mockTrial() {
   show(
@@ -813,7 +853,8 @@ function combat(practice, training) {
     'ULTIMATE_CAPTCHA.EXE',
     'war',
   )
-  const finish = (outcome, best) => {
+  const finish = (outcome, best, remaining) => {
+    if (!practice) run.lives = remaining
     if (practice && outcome === 'exit') return home()
     if (practice) {
       lastDrill = { outcome, best }
@@ -821,6 +862,7 @@ function combat(practice, training) {
     } else end(outcome)
   }
   battle = play(panel, tr, finish, tone, {
+    lives: practice ? maxLives : run.lives,
     training,
     practice,
     pace: (paused, boss) => {
@@ -840,11 +882,11 @@ function briefing() {
     'briefing',
     tr('Emergency override', '紧急接管'),
     `<div class="briefArt"></div><div class="pad"><h3>ULTIMATE_CAPTCHA.EXE</h3>
-    <p>${tr('This ends the review. Choose a core, survive three waves and destroy the eye. Each miss costs a life. Losing ends the run.', '开战后将离开主线。选定核心，撑过三波攻击，击破审判之眼。漏击扣一颗心，战败则本局结束。')}</p>
+    <p>${tr('This ends the review. Choose a core, survive three waves and destroy the eye. You keep your remaining lives. Each miss costs one. Losing ends the run.', '开战后将离开主线。选定核心，撑过三波攻击，击破审判之眼。继承当前生命，每次漏击扣一颗心，战败则本局结束。')}</p>
     ${btn('begin', guided ? tr('Learn the controls', '学习操作') : tr('Fight back', '开始反击'))}
     <div class="row">${btn('alternate', guided ? tr('Skip tutorial', '跳过教学') : tr('Replay tutorial', '重看教学'), 'alt')}${btn('return', tr('Back', '返回'), 'alt')}</div></div>`,
     'HUMANITY OS',
-    'SYS / 01',
+    budget(),
     'war',
   )
   on('return', () =>
