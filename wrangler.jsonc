@@ -1,0 +1,46 @@
+{
+  "name": "humanity-os",
+  "main": "edge.js",
+  "compatibility_date": "2026-10-01",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "workers_dev": true,
+  "preview_urls": false,
+  "assets": {
+    "directory": "./dist"
+  },
+  "build": {
+    "command": "node build.js"
+  },
+  "vars": {
+    "GAME_ORIGIN": "https://humanity-os.shaofu-wang86.workers.dev",
+    "TURNSTILE_SITE_KEY": "0x4AAAAAAHI9kf2juM2nq2Qj"
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "EXAMS",
+        "class_name": "Exam"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "Exam"
+      ]
+    }
+  ],
+  "ratelimits": [
+    {
+      "name": "CHECK_LIMIT",
+      "namespace_id": "860123",
+      "simple": {
+        "limit": 120,
+        "period": 60
+      }
+    }
+  ]
+}

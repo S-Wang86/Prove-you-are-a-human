@@ -1,0 +1,28 @@
+{
+  "name": "prove-you-are-a-human",
+  "private": true,
+  "version": "2.1.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.19"
+  },
+  "scripts": {
+    "turnstile": "node server.js --local --sandbox",
+    "dev": "node --env-file-if-exists=.env server.js --local",
+    "start": "node --env-file-if-exists=.env server.js",
+    "test": "node --test",
+    "pretest": "node build.js",
+    "build": "node build.js",
+    "deploy": "wrangler deploy"
+  },
+  "dependencies": {
+    "svg-captcha": "^1.4.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "jsdom": "^29.1.1",
+    "miniflare": "5.20261217.1",
+    "prettier": "^3.6.2",
+    "wrangler": "^4.177.0"
+  }
+}
