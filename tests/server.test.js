@@ -99,7 +99,9 @@ test('origin, private paths, session gate and one-use questions', async (t) => {
   assert.equal((await check(fresh, ' abcde ')).step, 1)
   const grid = await post('puzzle', { id })
   assert.equal(grid.step, 1)
-  const result = await check(grid, '0,2')
+  assert.equal((await check(grid, '0,2')).step, 2)
+  assert.equal((await check(await post('puzzle', { id }), '0,2')).step, 3)
+  const result = await check(await post('puzzle', { id }), '0,2')
   assert.match(result.receipt, /^[A-F0-9]{6}$/)
   assert.equal((await post('puzzle', { id })).receipt, result.receipt)
   advance(1800000)
@@ -119,4 +121,16 @@ test('Cloudflare sandbox is loopback only and testing responses cannot start liv
     })
   assert.equal(await verify(sandbox, 'dummy', mock), true)
   assert.equal(await verify(conf, 'dummy', mock), false)
+})
+
+test('three missed visual checks close the server session and cannot be refreshed away', async (t) => {
+  const { post } = await fixture(t)
+  const { id } = await post('start', { token: 'test' })
+  for (let i = 0; i < 3; i++) {
+    const task = await post('puzzle', { id })
+    assert.equal(task.mistakes, i)
+    const result = await post('answer', { id, nonce: task.nonce, answer: 'no' })
+    assert.equal(result.denied, i === 2)
+  }
+  assert.deepEqual(await post('puzzle', { id }), { denied: true, mistakes: 3 })
 })

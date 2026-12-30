@@ -8,10 +8,11 @@ import { challenge, newRun, downloadText } from '../rules.js'
 test('one appeal cannot skip the entire campaign', () => {
   const state = newRun()
   assert.equal(challenge(state), false)
-  Object.assign(state, { step: 3, receipt: '123ABC' })
+  Object.assign(state, { step: 5, failed: true, receipt: '123ABC' })
   assert.equal(challenge(state), true)
   assert.equal(challenge(state), false)
-  assert.equal(state.step, 4)
+  assert.equal(state.step, 6)
+  assert.equal(state.failed, false)
 })
 test('combat resolves shields, quick finish, timeout and frozen results', () => {
   const g = new Battle()
@@ -86,12 +87,12 @@ test('playable UI branches and replay, with synthetic API fixtures', async (t) =
       return Response.json({ id: 'fixture' })
     }
     if (url === '/api/puzzle')
-      return Response.json({ step, images: Array(step ? 9 : 1).fill(''), nonce: 'fixture' })
+      return Response.json({ step, images: Array([1, 9, 1, 12][step]).fill(''), nonce: 'fixture' })
     assert.equal(url, '/api/answer')
     const input = JSON.parse(opts.body).answer
     if (input === 'WRONG') return Response.json({ passed: false })
     step++
-    return Response.json(step === 1 ? { passed: true } : { passed: true, receipt: '123ABC' })
+    return Response.json(step < 4 ? { passed: true } : { passed: true, receipt: '123ABC' })
   }
   let raf,
     clock = performance.now()
@@ -124,6 +125,13 @@ test('playable UI branches and replay, with synthetic API fixtures', async (t) =
     enter('TEST')
     await flush()
     click('.grid button')
+    click('#submit')
+    await flush()
+    click('#right')
+    click('#submit')
+    await flush()
+    assert.equal($('#submit').disabled, true)
+    for (const tile of [...document.querySelectorAll('.grid button')].slice(0, 3)) tile.click()
     click('#submit')
     await flush()
     click('#next')
@@ -196,11 +204,22 @@ test('playable UI branches and replay, with synthetic API fixtures', async (t) =
   enter('123ABC')
   ending('Administrator')
   await start()
+  for (let i = 0; i < 2; i++) {
+    click('#robot')
+    click('#retry')
+  }
+  click('#robot')
+  assert.equal($('#retry'), null)
+  click('#object')
+  click('#back')
+  assert.equal($('#retry'), null)
   click('#object')
   click('#proof')
   click('#continue')
-  click('#object')
-  assert.equal($('#proof').disabled, true)
+  assert.ok($('#box2'))
+  click('#submit')
+  ending('Access Denied')
+  await start()
   click('#fight')
   click('#begin')
   for (let i = 0; i < 650 && raf; i++) {
@@ -262,4 +281,33 @@ test('charge, pulse, shield piercing and a single safety net', () => {
   assert.equal(g.energy, 100)
   g.miss()
   assert.equal(g.result, 'denied')
+})
+
+test('core drafts, exclusive evolutions, one reroll and timed freezes', () => {
+  for (const core of ['ice', 'arc', 'blood']) {
+    const g = new Battle()
+    g.startDraft()
+    assert.equal(g.offer.length, 3)
+    assert.ok(g.choose(core))
+    assert.equal(g.wave, 0)
+    assert.equal(g.lives, core === 'blood' ? 3 : 5)
+    g.draft()
+    const previous = g.offer.slice()
+    assert.ok(g.reroll())
+    assert.equal(g.reroll(), false)
+    assert.ok(g.offer.every((id) => !previous.includes(id)))
+    assert.ok(g.choose(g.offer.find((id) => g.links(id))))
+    assert.ok(g.evolved)
+    g.combo = core === 'ice' ? 3 : core === 'blood' ? 2 : 1
+    g.spawn('A', 'normal', 1000)
+    g.spawn('S', 'normal', 1000)
+    g.hit('A')
+    assert.equal(g.effect, core)
+    if (core === 'ice') {
+      g.tick(1500)
+      assert.equal(g.targets.get('S').left, 1000)
+      assert.equal(g.freeze, 500)
+    } else if (core === 'arc') assert.equal(g.targets.size, 0)
+    else assert.equal(g.lives, 4)
+  }
 })

@@ -79,9 +79,19 @@ test('Worker validates provider, consumes a nonce only once and persists the rec
   assert.deepEqual(pair.map((r) => r.status).sort(), [200, 409])
   const grid = await post('puzzle', { id })
   assert.equal(grid.images.length, 9)
+  const pass = async (t) =>
+    post('answer', { id, nonce: t.nonce, answer: await storage.fixtureAnswer() })
+  assert.equal((await pass(grid)).step, 2)
+  const rotate = await post('puzzle', { id })
+  assert.equal(rotate.images.length, 1)
+  assert.match(await storage.fixtureAnswer(), /^[1-7]$/)
+  assert.equal((await pass(rotate)).step, 3)
+  const sequence = await post('puzzle', { id })
+  assert.equal(sequence.images.length, 12)
+  assert.equal(new Set((await storage.fixtureAnswer()).split(',')).size, 3)
   const result = await post('answer', {
     id,
-    nonce: grid.nonce,
+    nonce: sequence.nonce,
     answer: await storage.fixtureAnswer(),
   })
   assert.match(result.receipt, /^[A-F0-9]{6}$/)
